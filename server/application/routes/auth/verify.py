@@ -177,7 +177,7 @@ async def verify_user_code(user_info:UserVerification,
     #creating authentication record 
     user_authentication = Authentications(
         hashed_token=hashed_token,
-        authentication_state=AuthenticationState.AUTHENTICATED,
+        authentication_state=AuthenticationState.AUTHENTICATED.value,
         exp_time=datetime.now(timezone.utc) + timedelta(days=60),
         user_id=verification.user_id,
         created_at=datetime.now(timezone.utc),
