@@ -29,14 +29,14 @@ async def register_user(user_info:UserRegistration,
     except Exception:
         raise HTTPException(
             status_code=500,
-            detail=''
+            detail='Unable to check your registration. Please try again.'
         )
 
     #check if user already registered 
     if registered_user:
         raise HTTPException(
             status_code=400,
-            detail=''
+            detail='A registration with this email address and phone number already exists.'
         )
 
     #creating new user registration object 
@@ -56,10 +56,10 @@ async def register_user(user_info:UserRegistration,
         await session_db.rollback()
         raise HTTPException(
             status_code=500,
-            detail=''
+            detail='Unable to save your registration. Please try again.'
         )
 
     #returning response to client
     return RegistrationResponse(
-        response=''
+        response='Thank you for registering for Wim.'
     )

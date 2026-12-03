@@ -5,6 +5,7 @@ from sqlalchemy import (
     Uuid, 
     String,
     Integer,
+    ForeignKey,
     DateTime
 )
 from sqlalchemy.orm import (
@@ -29,18 +30,18 @@ class Verifications(Base):
                                     primary_key=True, 
                                     server_default=text('gen_randon_uuid()'))
 
-    #verification attributes 
+    #email attrbutes 
+    name:Mapped[str] = mapped_column(String, nullable=False)
     email:Mapped[str] = mapped_column(String, nullable=False)
+
+    #verification attributes 
     code_hash:Mapped[str] = mapped_column(String(length=6), nullable=False)
     attempts:Mapped[int] = mapped_column(Integer, nullable=False)
     verification_state:Mapped[str] = mapped_column(String, nullable=False)
 
-    #expire time -> verification expires at 
-    exp_time:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #relationship attributes 
+    user_id:Mapped[UUID | None] = mapped_column(ForeignKey('users.id'), unique=True, index=True, nullable=True)
 
     #audit attributes 
     created_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-    #verification expired 
-    expired_at:Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

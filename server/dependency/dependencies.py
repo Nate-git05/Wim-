@@ -41,6 +41,9 @@ def get_email_engine_info(request:Request):
         'email_engine_access_token':email_engine_token
     }
 
+def get_http_client(request:Request):
+    return request.app.state.http_client #returns async http client 
+
 #Dependency for the server's email HTML/TEXT
 def get_email_configuration(request:Request):
     email_text = request.app.state.email_text

@@ -6,7 +6,9 @@ from server.dependency.dependencies import (
     get_relational_database, 
     get_cache_db,
     get_wim_private_key,
-    get_email_engine_info
+    get_email_engine_info,
+    get_email_configuration,
+    get_http_client
 )
 from server.models.relational.users.user import Users
 from server.models.relational.auths.verifications import (
@@ -45,9 +47,9 @@ auth_router = APIRouter(prefix='/auth', tags=['Authentication router for Wim'])
 async def user_signup(user_info:UserSignup,
                       session_db:Annotated[AsyncSession, Depends(get_relational_database)],
                       cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
-                      http_client:Annotated[ClientSession, Depends()],
-                      email_engine_info:Annotated[dict[str, str], Depends(get_email_engine_info)],
-                      email_template:Annotated[dict, Depends()],
+                      http_client:Annotated[ClientSession, Depends(get_http_client)],
+                      email_engine_info:Annotated[dict, Depends(get_email_engine_info)],
+                      email_template:Annotated[dict[str, str], Depends(get_email_configuration)],
                       WIM_PRIVATE_KEY:Annotated[UUID, Depends(get_wim_private_key)]):
     #database query for the existing user
     try:
@@ -76,11 +78,11 @@ async def user_signup(user_info:UserSignup,
 
     #building out user verification model 
     new_verification = Verifications(
+        name=f'{user_info.first_name} {user_info.last_name}',
         email=str(user_info.email),
         code_hash=email_code_hash,
         attempts=0,
         verification_state=VerificationState.SIGNUP.value,
-        exp_time=datetime.now(timezone.utc) + timedelta(minutes=10),
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc)
     )
@@ -89,7 +91,8 @@ async def user_signup(user_info:UserSignup,
     try:
         session_db.add(new_verification)
         await session_db.flush()
-    except Exception: 
+    except Exception:
+        await session_db.rollback()
         raise HTTPException(
             status_code=500,
             detail='Unable to create a signup verification. Please try again.'
@@ -102,9 +105,11 @@ async def user_signup(user_info:UserSignup,
         cache_value = json.dumps(
             {
                 'verification_id':str(new_verification.id),
-                'first_name':user_info.first_name,
-                'last_name':user_info.last_name,
-                'email':str(user_info.email)
+                'user_info': {
+                    'first_name':user_info.first_name,
+                    'last_name':user_info.last_name,
+                    'email':str(user_info.email)
+                }
             }
         )
 
@@ -114,8 +119,8 @@ async def user_signup(user_info:UserSignup,
             value=cache_value,
             value_type=CacheValueType.VERIFICATION
         )
-        await session_db.commit() #transaction commited to postgres 
     except Exception:
+        await session_db.rollback()
         raise HTTPException(
             status_code=500,
             detail='Unable to save the signup verification. Please try again.'
@@ -141,8 +146,8 @@ async def user_signup(user_info:UserSignup,
                     }
                 ],
                 'subject':'Your Wim verification code',
-                'text':email_template.get('email_text'),
-                'html':email_template.get('email_html')
+                'text':email_template.get('email_text').format(verification_code=email_code),
+                'html':email_template.get('email_html').format(verification_code=email_code)
             }
         )
 
@@ -154,9 +159,19 @@ async def user_signup(user_info:UserSignup,
             http_client=http_client
         )
     except ClientError:
+        await session_db.rollback()
         raise HTTPException(
-            status_code=400,
+            status_code=500,
             detail='Unable to send the verification email. Please try again.'
+        )
+
+    try:
+        await session_db.commit()
+    except Exception:
+        await session_db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail='Unable to save the signup verification. Please try again.'
         )
 
     #returning info to client 

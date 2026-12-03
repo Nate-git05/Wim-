@@ -7,6 +7,7 @@ from pydantic import (
 )
 import re 
 
+"""Schemas for the signup route"""
 #Schema for the user signup 
 class UserSignup(BaseModel):
     first_name:str
@@ -67,3 +68,37 @@ class UserSignup(BaseModel):
 class SignupResponse(BaseModel):
     response:str
     exp_token:str
+
+"""Schemas for the verify route"""
+#Schema for the user verification code 
+class UserVerification(BaseModel):
+    user_code:str
+
+    #validating entered field 
+    @field_validator('user_code')
+    @classmethod
+    def code_check(cls, 
+                   code:str,
+                   LENGTH:int=6) -> str:
+        code = code.strip() #stripping leading/ending whitespace 
+        if not code:
+            raise ValueError(ValueError('Verification code is required.'))
+
+        #check code length 
+        if len(code) != LENGTH:
+            raise ValueError(ValueError(f'Verification code must be {LENGTH} digits long.'))
+
+        #ensuring the code is only digits 
+        if not code.isdigit():
+            raise ValueError(ValueError('Verification code must contain only digits.'))
+
+        return code #returns code 
+
+#Schema for verification response 
+class VerificationResponse(BaseModel):
+    token:str
+    response:str
+
+#Schema for the response for the 
+class UpdatedCodeResponse(BaseModel):
+    response:str
