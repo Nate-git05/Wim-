@@ -3,6 +3,7 @@ from fastapi.requests import Request
 from server.config.database import (
     RelationalDatabase
 )
+from uuid import UUID
 
 """Configuring the Wim's dependency getters"""
 #database dependencies 
@@ -17,3 +18,36 @@ async def get_relational_database(request:Request):
     
 def get_cache_db(request:Request):
     return request.app.state.cache_db
+
+#Configuration dependencies 
+def get_wim_private_key(request:Request):
+    private_key_str = request.app.state.private_key
+
+    #casting key str -> uuid
+    try:
+        private_key = UUID(private_key_str)
+    except Exception as error:
+        raise error
+
+    return private_key #returns key -> route 
+
+def get_email_engine_info(request:Request):
+    email_engine_id = request.app.state.email_engine_id 
+    email_engine_token = request.app.state.email_engine_token
+
+    #return dict of email engine info 
+    return {
+        'email_engine_id':email_engine_id,
+        'email_engine_access_token':email_engine_token
+    }
+
+#Dependency for the server's email HTML/TEXT
+def get_email_configuration(request:Request):
+    email_text = request.app.state.email_text
+    email_html = request.app.state.email_html
+
+    #returns info as dict 
+    return {
+        'email_text':email_text,
+        'email_html':email_html
+    }

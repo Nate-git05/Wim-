@@ -62,3 +62,8 @@ class UserSignup(BaseModel):
             raise ValueError('All signup fields are required.')
 
         return self #returns model schema 
+
+#Schema for the response -> signup
+class SignupResponse(BaseModel):
+    response:str
+    exp_token:str
