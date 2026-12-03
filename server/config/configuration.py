@@ -39,5 +39,11 @@ POSTGRES_URI = file_content.get('postgres_uri') #retrieving uri str from file
 if not POSTGRES_URI:
     raise ValueError('')
 
+#cache -> Redis 
+REDIS_HOST = file_content.get('redis_host')
+PORT = file_content.get('redis_port')
+if not all([REDIS_HOST, PORT]):
+    raise ValueError('')
+
 
 

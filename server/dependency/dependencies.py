@@ -14,3 +14,6 @@ async def get_relational_database(request:Request):
             yield session #returns generator -> depends handles 
     except Exception as error:
         raise error 
+    
+def get_cache_db(request:Request):
+    return request.app.state.cache_db

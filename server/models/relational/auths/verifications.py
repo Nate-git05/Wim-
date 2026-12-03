@@ -13,6 +13,12 @@ from sqlalchemy.orm import (
 )
 from uuid import UUID 
 from datetime import datetime
+from enum import StrEnum
+
+#Enum to define the state of verification 
+class VerificationState(StrEnum):
+    SIGNUP='signup'
+    LOGIN='login'
 
 """Python class object maps to table -> Postgres"""
 class Verifications(Base):
@@ -25,7 +31,7 @@ class Verifications(Base):
 
     #verification attributes 
     email:Mapped[str] = mapped_column(String, nullable=False)
-    code:Mapped[str] = mapped_column(String(length=6), nullable=False)
+    code_hash:Mapped[str] = mapped_column(String(length=6), nullable=False)
     attempts:Mapped[int] = mapped_column(Integer, nullable=False)
     verification_state:Mapped[str] = mapped_column(String, nullable=False)
 
