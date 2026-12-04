@@ -40,6 +40,7 @@ class RelationalDatabase:
 #Enum for the cache types 
 class CacheValueType(StrEnum):
     VERIFICATION = 'verification'
+    WEBHOOK_EVENT = 'webhook_event'
 
 #Wrapper for the cache database 
 class CacheDatabase:
@@ -59,6 +60,8 @@ class CacheDatabase:
             case CacheValueType.VERIFICATION:
                 duration = timedelta(minutes=10)
                 return int(duration.total_seconds()) #returns 10 minutes in seconds 
+            case CacheValueType.WEBHOOK_EVENT:
+                return int(timedelta(hours=48).total_seconds())
 
     #CRUD methods 
     #Create 

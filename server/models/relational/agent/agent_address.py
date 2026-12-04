@@ -31,7 +31,7 @@ class AgentAddress(Base):
 
     #address attributes 
     display_name:Mapped[str] = mapped_column(String, nullable=False)
-    agent_inbox_id:Mapped[str] = mapped_column(String, nullable=False, unique=True) #ID for agent mail inbox 
+    agent_inbox_id:Mapped[str | None] = mapped_column(String, nullable=True, unique=True) #ID for agent mail inbox 
     domain:Mapped[str] = mapped_column(String, nullable=False)
 
     #state of the address 

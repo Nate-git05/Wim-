@@ -23,6 +23,7 @@ from sqlalchemy import select
 from typing import Annotated
 from datetime import datetime, timezone
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 
 """Route for the user to configure username/agent address"""
 @auth_router.post('/setup', response_model=SetupResponse)
@@ -50,21 +51,9 @@ async def configure_username_address(user_info:UsernameSetup,
             detail='That username is already taken. Please choose another.'
         )
 
-    #updating user attributes -> username 
-    user.username = user_info.username
-    user.updated_at = datetime.now(timezone.utc)
-
-    #configuring the agents inbox -> AgentMail
-    new_agent_inbox = agent_mail_api.inboxes.create(
-        display_name=f'{user.first_name} {user.last_name} - Wim Agent',
-        username=user_info.username,
-        domain=DEFAULT_DOMAIN
-    )
-
     #building agent address object 
     new_agent_address = AgentAddress(
-        display_name=new_agent_inbox.display_name,
-        agent_inbox_id=new_agent_inbox.id,
+        display_name=f'{user.first_name} {user.last_name} - Wim Agent',
         domain=DEFAULT_DOMAIN,
         address_state=AddressState.ACTIVE,
         user_id=user.id,
@@ -72,11 +61,40 @@ async def configure_username_address(user_info:UsernameSetup,
         updated_at=datetime.now(timezone.utc)
     )
 
+    #Staging/flushing agent address object 
+    try:
+        session_db.add(new_agent_address)
+        await session_db.flush()
+    except Exception:
+        await session_db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=''
+        )
+    
+    #configuring the agents inbox -> AgentMail
+    inbox_request = CreateInboxRequest(
+        username=user_info.username,
+        domain=DEFAULT_DOMAIN,
+        display_name=new_agent_address.display_name,
+        client_id=str(new_agent_address.id),
+        metadata={
+            'user_id':str(user.id),
+        }
+    )
+    agent_inbox = agent_mail_api.inboxes.create(
+        request=inbox_request
+    )
+
     #background task -> user recieves email from agent address
 
     #staging/commiting new agent address
     try:
-        session_db.add(new_agent_address)
+        #updating user attributes 
+        user.username = user_info.username
+        user.updated_at = datetime.now(timezone.utc)
+
+        new_agent_address.agent_inbox_id = agent_inbox.inbox_id #email address for agent 
         await session_db.commit()
     except Exception:
         await session_db.rollback()
