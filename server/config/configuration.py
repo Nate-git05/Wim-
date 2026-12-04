@@ -93,7 +93,10 @@ if not all([REDIS_HOST, PORT]):
 """Configuring the server\'s API"""
 #AgentMail API
 AGENT_MAIL_API_KEY = file_content.get('agent_mail_api_key')
+AGENT_MAIL_ACCESS_TOKEN = file_content.get('agent_mail_access_token')
 if not all([
-    AGENT_MAIL_API_KEY
+    AGENT_MAIL_API_KEY,
+    AGENT_MAIL_ACCESS_TOKEN
 ]):
-    raise ValueError('AgentMail configuration requires agent_mail_api_key.')
+    raise ValueError('AgentMail configuration requires agent_mail_api_key and access token.')
+

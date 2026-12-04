@@ -7,47 +7,40 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import ValidationError
 from redis.exceptions import RedisError
 from svix import Webhook, WebhookVerificationError
-
 from server.application.schemas.webhooks.enums import MessageRecievedTypes
 from server.application.schemas.webhooks.models import EmailMessage
-from server.config.database import CacheDatabase, CacheValueType
-from server.dependency.dependencies import get_agentmail_client, get_cache_db
+from server.config.database import CacheDatabase
+from server.dependency.dependencies import (
+    get_agentmail_client,
+    get_cache_db,
+    get_agent_mail_access_token
+)
 
-
-def _processed_event_key(event_id: str) -> str:
-    return f'agentmail:webhook:processed:{event_id}'
-
-
-async def mark_agent_mail_event_processed(cache_db: CacheDatabase, event_id: str) -> None:
-    """Record the event after the consumer successfully processes it."""
-    await cache_db.insert(
-        key=_processed_event_key(event_id),
-        value='processed',
-        value_type=CacheValueType.WEBHOOK_EVENT,
-    )
-
-
+"""Dependency functions -> injects value into route"""
 async def validate_agent_mail_webhook(
     request: Request,
     agent_mail_client: Annotated[AgentMail, Depends(get_agentmail_client)],
     cache_db: Annotated[CacheDatabase, Depends(get_cache_db)],
-    AGENT_MAIL_WEBHOOK_SECRET: Annotated[str, Depends()],
+    AGENT_MAIL_WEBHOOK_SECRET: Annotated[str, Depends(get_agent_mail_access_token)],
 ):
     """Validate a received event and skip events already processed."""
     try:
-        # Svix signs the raw body, so verify it before parsing the payload.
+        #svix signs -> and handles webhook signing 
         headers = request.headers
         raw_data = await request.body()
+
+        #verifying webhook
         webhook = Webhook(AGENT_MAIL_WEBHOOK_SECRET)
         webhook.verify(data=raw_data, headers=headers)
 
-        json_data = await request.json()
-
+        json_data = await request.json() #retrieving json body
         if not isinstance(json_data, dict):
             raise HTTPException(
                 status_code=400,
                 detail='The webhook request body must be a JSON object.',
             )
+
+        #retrieving the event type from json body
         event_type = json_data.get('event_type')
         if not event_type:
             raise HTTPException(
@@ -55,35 +48,42 @@ async def validate_agent_mail_webhook(
                 detail='The webhook payload must include an event_type.',
             )
         if event_type != MessageRecievedTypes.RECIEVED.value:
-            return None
+            return None 
 
-        received_event = MessageReceivedEvent(**json_data)
+        received_event = MessageReceivedEvent(**json_data) #unpacking event object 
 
         # The event consumer records this key after processing succeeds.
-        cache_key = _processed_event_key(received_event.event_id)
-        if await cache_db.retrieve(cache_key=cache_key) is not None:
-            return None
+        cache_key = f'agentmail:processed:{received_event.event_id}'
+        cache_data = await cache_db.retrieve(
+            cache_key=cache_key
+        )
+        #check if event was sent again 
+        if cache_data:
+            return None 
 
+        #check size of the payload 
         if received_event.message.text:
-            return received_event
+            return received_event #if <= 64 KiB -> returns message body
+        else :
+            #full agent mail message body 
+            inbox_message = agent_mail_client.inboxes.messages.get(
+                inbox_id=received_event.message.inbox_id,
+                message_id=received_event.message.message_id,
+            )
 
-        # Fetch the full message when the webhook has no plain-text body.
-        message = agent_mail_client.inboxes.messages.get(
-            inbox_id=received_event.message.inbox_id,
-            message_id=received_event.message.message_id,
-        )
-        return EmailMessage(
-            event_id=received_event.event_id,
-            from_=message.from_,
-            inbox_id=message.inbox_id,
-            message_id=message.message_id,
-            to=message.to,
-            subject=received_event.message.subject,
-            text=message.text,
-            html=message.html,
-            extracted_text=message.extracted_text,
-            extracted_html=message.extracted_html,
-        )
+            #returns email message object 
+            return EmailMessage(
+                event_id=received_event.event_id,
+                from_=inbox_message.from_,
+                inbox_id=inbox_message.inbox_id,
+                message_id=inbox_message.message_id,
+                to=inbox_message.to,
+                subject=received_event.message.subject,
+                text=inbox_message.text,
+                html=inbox_message.html,
+                extracted_text=inbox_message.extracted_text,
+                extracted_html=inbox_message.extracted_html,
+            )
     except WebhookVerificationError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except ValidationError:
