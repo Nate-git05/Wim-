@@ -15,7 +15,7 @@ from server.models.relational.auths.verifications import (
     Verifications,
     VerificationState
 )
-from server.application.schemas.auth.signup import (
+from server.application.schemas.auth.onboard.signup import (
     UserSignup,
     SignupResponse
 )
@@ -39,7 +39,6 @@ from aiohttp import (
 from uuid import UUID, uuid4
 import json
 
-"""global route for the auth routes"""
 auth_router = APIRouter(prefix='/auth', tags=['Authentication router for Wim'])
 
 """Route for the user signup"""
@@ -98,34 +97,6 @@ async def user_signup(user_info:UserSignup,
             detail='Unable to create a signup verification. Please try again.'
         )
 
-    exp_token = uuid4()
-    cache_key = str(exp_token) #cache key for user info 
-    try:
-        #str data -> holds onto the cache 
-        cache_value = json.dumps(
-            {
-                'verification_id':str(new_verification.id),
-                'user_info': {
-                    'first_name':user_info.first_name,
-                    'last_name':user_info.last_name,
-                    'email':str(user_info.email)
-                }
-            }
-        )
-
-        #committing data -> to database
-        await cache_db.insert(
-            key=cache_key,
-            value=cache_value,
-            value_type=CacheValueType.VERIFICATION
-        )
-    except Exception:
-        await session_db.rollback()
-        raise HTTPException(
-            status_code=500,
-            detail='Unable to save the signup verification. Please try again.'
-        )
-
     #getting email engine data 
     EMAIL_ENGINE_ID = email_engine_info.get('email_engine_id')
     EMAIL_ENGINE_ACCESS_TOKEN = email_engine_info.get('email_engine_access_token')
@@ -165,7 +136,27 @@ async def user_signup(user_info:UserSignup,
             detail='Unable to send the verification email. Please try again.'
         )
 
+    exp_token = uuid4()
+    cache_key = str(exp_token) #cache key for user info 
     try:
+        #str data -> holds onto the cache 
+        cache_value = json.dumps(
+            {
+                'verification_id':str(new_verification.id),
+                'user_info': {
+                    'first_name':user_info.first_name,
+                    'last_name':user_info.last_name,
+                    'email':str(user_info.email)
+                }
+            }
+        )
+
+        #Cache the signup data before committing the verification record.
+        await cache_db.insert(
+            key=cache_key,
+            value=cache_value,
+            value_type=CacheValueType.VERIFICATION
+        )
         await session_db.commit()
     except Exception:
         await session_db.rollback()

@@ -1,7 +1,7 @@
 #File for the verification routes for the user 
 from fastapi.exceptions import HTTPException
 from fastapi import Depends
-from server.application.routes.auth.signup import auth_router
+from server.application.routes.auth.onboard.signup import auth_router
 from server.dependency.dependencies import (
     get_relational_database,
     get_wim_private_key, 
@@ -24,7 +24,7 @@ from server.application.services.auths.utils import (
     hash_code,
     send_email
 )
-from server.application.schemas.auth.signup import (
+from server.application.schemas.auth.onboard.verify import (
     UserVerification,
     VerificationResponse,
     UpdatedCodeResponse
@@ -165,7 +165,7 @@ async def verify_user_code(user_info:UserVerification,
                 detail='Unable to create your account. Please try again.'
             )
 
-        verification.user_id = new_user.id #setting user id -> verification 
+        verification.user_id = new_user.id #setting user id -> verification
 
     #generating authentication token hash 
     token = uuid4() 
@@ -186,7 +186,9 @@ async def verify_user_code(user_info:UserVerification,
 
     #staging/commiting session 
     try:
+        verification.updated_at = datetime.now(timezone.utc) #last update for the verification 
         session_db.add(user_authentication)
+
         await session_db.commit()
     except Exception:
         await session_db.rollback()
