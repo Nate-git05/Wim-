@@ -10,6 +10,7 @@ from redis.asyncio import (
 )
 from enum import StrEnum
 from datetime import timedelta
+from agentmail import AgentMail
 
 """Configuring the relational database -> Postgres"""
 class RelationalDatabase:
@@ -90,3 +91,13 @@ class CacheDatabase:
             await self.cache_db.aclose() #async closes cache 
         except RedisError as error:
             raise error
+
+"""Configuring the server's APIs"""
+class APIWrapper:
+    @classmethod
+    def initialize_agent_mail(cls, api_key:str):
+        client = AgentMail(
+            api_key=api_key
+        )
+
+        return client #returns api client

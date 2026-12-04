@@ -1,1 +1,91 @@
-"""Routes for identity during onboarding."""
+#File for the route for username/identity creation
+from fastapi.exceptions import HTTPException
+from fastapi import Depends
+from server.application.routes.auth.onboard.signup import auth_router
+from server.dependency.dependencies import (
+    get_relational_database,
+    get_agentmail_client
+)
+from server.models.relational.users.user import Users
+from server.models.relational.agent.agent_address import (
+    AgentAddress,
+    AddressState
+)
+from server.application.services.auths.utils import (
+    authenticate_user_session
+)
+from server.application.schemas.auth.onboard.signup import (
+    UsernameSetup,
+    SetupResponse
+)
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from typing import Annotated
+from datetime import datetime, timezone
+from agentmail import AgentMail
+
+"""Route for the user to configure username/agent address"""
+@auth_router.post('/setup', response_model=SetupResponse)
+async def configure_username_address(user_info:UsernameSetup,
+                                     user:Annotated[Users, Depends(authenticate_user_session)],
+                                     session_db:Annotated[AsyncSession, Depends(get_relational_database)],
+                                     agent_mail_api:Annotated[AgentMail, Depends(get_agentmail_client)],
+                                     DEFAULT_DOMAIN:Annotated[str, Depends()]):
+    #database query -> check if username exists 
+    try:
+        username_exists_query = await session_db.execute(select(Users).where(
+            Users.username == user_info.username
+        ))
+        username_exists = username_exists_query.scalar_one_or_none()
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail='Unable to check username availability. Please try again.'
+        )
+
+    #ccheck if username exists 
+    if username_exists:
+        raise HTTPException(
+            status_code=400,
+            detail='That username is already taken. Please choose another.'
+        )
+
+    #updating user attributes -> username 
+    user.username = user_info.username
+    user.updated_at = datetime.now(timezone.utc)
+
+    #configuring the agents inbox -> AgentMail
+    new_agent_inbox = agent_mail_api.inboxes.create(
+        display_name=f'{user.first_name} {user.last_name} - Wim Agent',
+        username=user_info.username,
+        domain=DEFAULT_DOMAIN
+    )
+
+    #building agent address object 
+    new_agent_address = AgentAddress(
+        display_name=new_agent_inbox.display_name,
+        agent_inbox_id=new_agent_inbox.id,
+        domain=DEFAULT_DOMAIN,
+        address_state=AddressState.ACTIVE,
+        user_id=user.id,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc)
+    )
+
+    #background task -> user recieves email from agent address
+
+    #staging/commiting new agent address
+    try:
+        session_db.add(new_agent_address)
+        await session_db.commit()
+    except Exception:
+        await session_db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail='Unable to complete your account setup. Please try again.'
+        )
+
+    #response to client 
+    return SetupResponse(
+        response=f'{user.first_name}, your username has been created successfully.'
+    )

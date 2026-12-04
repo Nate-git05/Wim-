@@ -1,7 +1,8 @@
 #File for the application dependency getters
 from fastapi.requests import Request
 from server.config.database import (
-    RelationalDatabase
+    RelationalDatabase,
+    APIWrapper
 )
 from uuid import UUID
 
@@ -54,3 +55,12 @@ def get_email_configuration(request:Request):
         'email_text':email_text,
         'email_html':email_html
     }
+
+#Dependecy getter for API info
+def get_agentmail_client(request:Request):
+    AGENT_MAIL_API_KEY = request.app.state.agent_mail_api_key
+    agent_mail_client = APIWrapper().initialize_agent_mail(
+        api_key=AGENT_MAIL_API_KEY
+    )
+
+    return agent_mail_client #returns agent mail client

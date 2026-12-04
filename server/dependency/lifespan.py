@@ -9,7 +9,8 @@ from server.config.configuration import (
     EMAIL_ENGINE_ACCESS_TOKEN,
     EMAIL_ENGINE_ID,
     EMAIL_TEXT_CONFIG,
-    EMAIL_HTML_CONFIG
+    EMAIL_HTML_CONFIG, 
+    AGENT_MAIL_API_KEY
 )
 from server.config.database import (
     RelationalDatabase, 
@@ -44,4 +45,7 @@ def lifespan(app:FastAPI):
     #Server's async http client 
     http_client = ClientSession()
     app.state.http_client = http_client
+
+    #Server's API information
+    app.state.agent_mail_api_key = AGENT_MAIL_API_KEY
 

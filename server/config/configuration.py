@@ -21,9 +21,9 @@ except TypeError as error:
 
 #check if the file exists 
 if not YAML_FILE_PATH.is_file():
-    raise FileNotFoundError('')
+    raise FileNotFoundError(f'Server configuration file not found: {YAML_FILE_PATH}')
 if not EMAIL_YAML_FILE_PATH.is_file():
-    raise FileNotFoundError('')
+    raise FileNotFoundError(f'Email template configuration file not found: {EMAIL_YAML_FILE_PATH}')
 
 #Reading the server config file -> loading in the YAML file 
 try:
@@ -60,11 +60,12 @@ except Exception as error:
 PRIVATE_KEY = file_content.get('private_key')
 EMAIL_ENGINE_ID = file_content.get('email_engine_id')
 EMAIL_ENGINE_ACCESS_TOKEN = file_content.get('email_engine_access_token')
+DOMAIN_NAME = file_content.get('default_domain')
 if not all([
     PRIVATE_KEY, EMAIL_ENGINE_ID,
-    EMAIL_ENGINE_ACCESS_TOKEN
+    EMAIL_ENGINE_ACCESS_TOKEN, DOMAIN_NAME
 ]):
-    raise ValueError('')
+    raise ValueError('Server configuration requires private_key, email_engine_id, email_engine_access_token, and default_domain.')
 
 """Server\'s email configuration"""
 EMAIL_TEXT_CONFIG = email_file_config.get('email_text')
@@ -72,7 +73,7 @@ EMAIL_HTML_CONFIG = email_file_config.get('email_html')
 if not all([
     EMAIL_TEXT_CONFIG, EMAIL_HTML_CONFIG
 ]):
-    raise ValueError('')
+    raise ValueError('Email template configuration requires email_text and email_html.')
 
 """Configuring the server\'s databases"""
 #relational -> Postgres
@@ -81,15 +82,18 @@ class Base(DeclarativeBase):
 
 POSTGRES_URI = file_content.get('postgres_uri') #retrieving uri str from file 
 if not POSTGRES_URI:
-    raise ValueError('')
+    raise ValueError('PostgreSQL configuration requires postgres_uri.')
 
 #cache -> Redis 
 REDIS_HOST = file_content.get('redis_host')
 PORT = file_content.get('redis_port')
 if not all([REDIS_HOST, PORT]):
-    raise ValueError('')
+    raise ValueError('Redis configuration requires redis_host and redis_port.')
 
-
-
-
-
+"""Configuring the server\'s API"""
+#AgentMail API
+AGENT_MAIL_API_KEY = file_content.get('agent_mail_api_key')
+if not all([
+    AGENT_MAIL_API_KEY
+]):
+    raise ValueError('AgentMail configuration requires agent_mail_api_key.')
