@@ -1,6 +1,7 @@
 #File for the webhook schemas 
 from pydantic import BaseModel
 
+"""Schemas for the AgentMail webhooks"""
 #Schema for email message -> >= 64 KiN
 class EmailMessage(BaseModel):
     event_id:str | None = None
@@ -17,3 +18,7 @@ class EmailMessage(BaseModel):
     html:str | None = None
     extracted_text:str | None = None
     extracted_html:str | None = None 
+
+#Schema for the duplicate message event 
+class DuplicateMessageResponse(BaseModel):
+    response:str
