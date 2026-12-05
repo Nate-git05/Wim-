@@ -13,10 +13,13 @@ from server.config.configuration import (
     AGENT_MAIL_API_KEY,
     AGENT_MAIL_ACCESS_TOKEN,
     OPENAI_API_KEY, 
-    CONTEXT_AGENT_MODEL
+    CONTEXT_AGENT_MODEL,
+    GOOGLE_GEMINI_API_KEY,
+    REASONING_AGENT_MODEL
 )
 from server.config.skills.skill_config import (
-    CONTEXT_SKILL_FILE_PATH
+    CONTEXT_SKILL_FILE_PATH,
+    store_agent_skill_content
 )
 from server.config.database import (
     RelationalDatabase, 
@@ -58,25 +61,37 @@ def lifespan(app:FastAPI):
     """Initializing seerver\'s API objects"""
     app.state.agent_mail_api_key = AGENT_MAIL_API_KEY
 
-    """Configuring the server\'s AI agents"""
-    try:
-        set_default_openai_key(
-            key=OPENAI_API_KEY
-        ) #setting the openAI key 
+    """Configuring the server\'s Agent info"""
+    #Context Agent
+    app.state.context_agent_info = {
+        'openai_api_key':OPENAI_API_KEY,
+        'context_agent_model':CONTEXT_AGENT_MODEL
+    }
 
-        #configuring context agent
-        context_agent = create_context_agent(
-            SKILL_FILE_PATH=CONTEXT_SKILL_FILE_PATH,
-            MODEL_NAME=CONTEXT_AGENT_MODEL
+    #Reasoning Agent 
+    app.state.reasoning_agent_info = {
+        'google_gemini_api_key':GOOGLE_GEMINI_API_KEY,
+        'reasoning_agent_model':REASONING_AGENT_MODEL
+    }
+
+    """Loading in the Agents skill files"""
+    #list of the skill paths
+    agent_skill_paths = [
+        CONTEXT_SKILL_FILE_PATH
+    ]
+
+    #Stores agent skills keyed by skill name
+    try:
+        app.state.agent_skills = store_agent_skill_content(
+            agent_skills=agent_skill_paths
         )
 
-        app.state.context_agent = context_agent #setting context agent
+    #exceptions raised 
     except FileNotFoundError as error:
         raise error
     except ValueError as error:
-        raise error
+        raise error 
     except Exception as error:
         raise error
-
     
 

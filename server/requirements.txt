@@ -43,6 +43,8 @@ mcp==2.3.0
 mcp-types==2.3.0
 mdurl==0.1.2
 multidict==7.2.1
+neo4j==6.1.0
+neomodel==7.0.0
 openai==3.63.0
 openai-agents==0.26.2
 opentelemetry-api==1.45.3
@@ -67,6 +69,7 @@ PyJWT==2.15.1
 python-dateutil==4.0.0
 python-dotenv==1.2.4
 python-multipart==0.0.34
+pytz==2026.6
 PyYAML==6.0.4
 redis==8.2.0
 referencing==0.37.0

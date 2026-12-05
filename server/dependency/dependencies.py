@@ -1,10 +1,16 @@
 #File for the application dependency getters
 from fastapi.requests import Request
+from fastapi import Depends
+from server.application.agent.context_agent import (
+    create_context_agent
+)
 from server.config.database import (
     RelationalDatabase,
     APIWrapper
 )
+from agents import set_default_openai_key
 from uuid import UUID
+from typing import Annotated
 
 """Configuring the Wim's dependency getters"""
 #database dependencies 
@@ -69,5 +75,24 @@ def get_agentmail_client(request:Request):
     return agent_mail_client #returns agent mail client
 
 """Configuring Wim AI agents"""
-def get_context_agent(request:Request):
-    return request.app.state.context_agent
+#retrieves agent skills 
+def get_agent_skills(request:Request):
+    return request.app.state.agent_skills
+
+#retrieves the context agent object
+def get_context_agent(request:Request,
+                      agent_skills:Annotated[dict, Depends(get_agent_skills)]):
+    context_agent_info:dict = request.app.state.context_agent_info  #retrieving context agent info 
+    try:
+        set_default_openai_key(context_agent_info.get('')) #setting OpenAI api key in memory 
+
+        #initializing the context agent 
+        context_agent = create_context_agent(
+            SKILL_CONTENT=agent_skills.get('context'),
+            MODEL_NAME=context_agent_info.get('context_agent_model')
+        )
+
+        return context_agent
+    #exception raised -> setting api key in memory 
+    except Exception as error:
+        raise error

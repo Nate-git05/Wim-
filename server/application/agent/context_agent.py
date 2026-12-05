@@ -39,25 +39,15 @@ class ConversationContext(BaseModel):
 """Functions to create/run the context agent"""
 #creates the context agent 
 def create_context_agent(
-        SKILL_FILE_PATH:pathlib.Path,
+        SKILL_CONTENT:str,
         MODEL_NAME:str,
         AGENT_NAME:str='Context Agent'
 ):
-    #reading skill from file 
-    try:
-        skill_content = read_agent_skill(
-            SKILL_FILE=SKILL_FILE_PATH
-        )
-    except FileNotFoundError as error:
-        raise error
-    except ValueError as error:
-        raise error 
-
     #initalizing context agent
     context_agent = Agent(
         name=AGENT_NAME,
         model=MODEL_NAME,
-        instructions=skill_content,
+        instructions=SKILL_CONTENT,
         output_type=ConversationContext
     )
     return context_agent 
