@@ -25,6 +25,7 @@ if not YAML_FILE_PATH.is_file():
 if not EMAIL_YAML_FILE_PATH.is_file():
     raise FileNotFoundError(f'Email template configuration file not found: {EMAIL_YAML_FILE_PATH}')
 
+"""Reading the information from YAML files"""
 #Reading the server config file -> loading in the YAML file 
 try:
     with open(YAML_FILE_PATH, 
@@ -49,12 +50,11 @@ try:
 
         #check if file type == dict 
         if not isinstance(email_file_config, dict):
-            raise Exception(
+            raise ValueError(
                 f"Expected YAML file to load as a dict, but got {type(email_file_config).__name__}."
             )
-except Exception as error:
+except ValueError as error:
     raise error
-
 
 """Configuring server's personal attributes"""
 PRIVATE_KEY = file_content.get('private_key')
@@ -100,3 +100,21 @@ if not all([
 ]):
     raise ValueError('AgentMail configuration requires agent_mail_api_key and access token.')
 
+"""Configuring the server\'s AI Apis"""
+#OpenAI API -> Context Agent 
+OPENAI_API_KEY = file_content.get('openai_api_key')
+CONTEXT_AGENT_MODEL = file_content.get('context_model_name')
+if not all([
+    OPENAI_API_KEY,
+    CONTEXT_AGENT_MODEL
+]):
+    raise ValueError('OpenAI configuration requires openai_api_key and context_model_name.')
+
+#Google Gemini API -> Reasoning Agent
+GOOGLE_GEMINI_API_KEY = file_content('google_gemini_api_key')
+REASONING_AGENT_MODEL = file_content.get('reasoning_model_name')
+if not all([
+    GOOGLE_GEMINI_API_KEY,
+    REASONING_AGENT_MODEL
+]):
+    raise ValueError('Google Gemini configuration requires google_gemini_api_key and reasoning_model_name.')

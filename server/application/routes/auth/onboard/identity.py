@@ -69,7 +69,7 @@ async def configure_username_address(user_info:UsernameSetup,
         await session_db.rollback()
         raise HTTPException(
             status_code=400,
-            detail=''
+            detail='Unable to save your agent address. Please try again.'
         )
     
     #configuring the agents inbox -> AgentMail

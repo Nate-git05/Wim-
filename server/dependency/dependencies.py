@@ -67,3 +67,7 @@ def get_agentmail_client(request:Request):
     )
 
     return agent_mail_client #returns agent mail client
+
+"""Configuring Wim AI agents"""
+def get_context_agent(request:Request):
+    return request.app.state.context_agent

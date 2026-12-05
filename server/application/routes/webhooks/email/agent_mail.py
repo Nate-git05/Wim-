@@ -43,7 +43,7 @@ async def agent_mail_recieved(
     #check if event was already sent 
     if not message_response:
         return DuplicateMessageResponse(
-            response=''
+            response='This email event has already been processed.'
         )
 
     
