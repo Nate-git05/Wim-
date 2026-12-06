@@ -20,6 +20,7 @@ class MessageIntent(StrEnum):
 """Model for context for thread/message sent to agent"""
 class ConversationContext(BaseModel):
     #attributes of the model 
+    response_needed:bool #determines whether the email worth responding to 
     message_intent:MessageIntent | None 
     organization:str | None #organization that sent the email
 
@@ -28,7 +29,7 @@ class ConversationContext(BaseModel):
     thread_summary:str | None 
 
     #user action needed 
-    actionable:bool 
+    actionable:bool | None
     confirmation:bool
 
     #agent action needed 
@@ -53,7 +54,7 @@ def create_context_agent(
     return context_agent 
     
 #runs context agent -> async
-def run_context_agent(
+async def run_context_agent(
     agent:Agent,
     agent_prompt:str 
 ) -> ConversationContext:
@@ -74,10 +75,9 @@ def run_context_agent(
             raise error
 
     #running inner function on async thread 
-    agent_output = asyncio.run(
-        main=agent_run(
-            agent=agent, 
-            agent_prompt=agent_prompt
-        )
+    agent_output = await agent_run(
+        agent=agent,
+        agent_prompt=agent_prompt
     )
-    return agent_output
+
+    return agent_output #returning formatted output 

@@ -93,5 +93,3 @@ def lifespan(app:FastAPI):
         raise error 
     except Exception as error:
         raise error
-    
-
