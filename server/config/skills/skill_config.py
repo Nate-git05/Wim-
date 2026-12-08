@@ -1,13 +1,26 @@
 #Configuration file for the agent skills 
 import pathlib
 
-"""Constructing paths for the skills files"""
-#Context agent skill path 
-SKILL_FILE = pathlib.Path('application') / 'agent' / 'skills/context/context.md'
-SKILL_FILE_PARENT = pathlib.Path(__file__).resolve().parent.parent
-CONTEXT_SKILL_FILE_PATH = SKILL_FILE_PARENT / SKILL_FILE
+"""Constructing paths to retrieve skills -> Triage AgentS"""
+#parent path for the triage agents
+TRIAGE_SKILL_FILE_PARENT = pathlib.Path(__file__).resolve().parent
 
-#Reasoning agent skill paths
+#Context Agent 
+CONTEXT_SKILL_FILE = pathlib.Path('triage') / 'context.md'
+CONTEXT_SKILL_FILE_PATH = TRIAGE_SKILL_FILE_PARENT / CONTEXT_SKILL_FILE
+
+#Policy Agent
+POLICY_SKILL_FILE = pathlib.Path('triage') / 'policy.md'
+POLICY_SKILL_FILE_PATH = TRIAGE_SKILL_FILE_PARENT / POLICY_SKILL_FILE
+
+#Ticket Agent
+TICKET_SKILL_FILE = pathlib.Path('triage') / 'ticket.md'
+TICKET_SKILL_FILE_PATH = TRIAGE_SKILL_FILE_PARENT / TICKET_SKILL_FILE
+
+"""Constructing path to retrieve skills -> Reasoning Agent"""
+#parent path for the reasoning agent skill files
+REASONING_SKILL_PARENT_PATH = pathlib.Path(__file__).resolve().parent
+
 
 """Helper functions -> handles specific tasks"""
 #reads in content from skill file 
@@ -39,7 +52,7 @@ def read_agent_skill(SKILL_FILE:pathlib.Path):
 def store_agent_skill_content(agent_skills:list[pathlib.Path]) -> dict:
     #check if lst empty 
     if not agent_skills:
-        raise ValueError('')
+        raise ValueError('Provide at least one agent skill file.')
 
     skill_dict = {} #holds the skills 
     #loop through list -> store at skill name 

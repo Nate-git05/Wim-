@@ -9,7 +9,7 @@ from sqlalchemy.orm import (
     Mapped, 
     mapped_column
 )
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime
 
 #Python object maps -> Postgres table 
@@ -17,6 +17,7 @@ class Registration(Base):
     __tablename__ = 'user_registration' #name of table in Postgres
 
     #defining attributes of the table
+    id:Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     first_name:Mapped[str] = mapped_column(String(length=50), nullable=False)
     last_name:Mapped[str] = mapped_column(String(length=50), nullable=False)
 

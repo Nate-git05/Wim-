@@ -8,6 +8,7 @@ from server.config.configuration import (
     PORT,
     EMAIL_ENGINE_ACCESS_TOKEN,
     EMAIL_ENGINE_ID,
+    DOMAIN_NAME,
     EMAIL_TEXT_CONFIG,
     EMAIL_HTML_CONFIG, 
     AGENT_MAIL_API_KEY,
@@ -25,8 +26,6 @@ from server.config.database import (
     RelationalDatabase, 
     CacheDatabase
 )
-from agents import set_default_openai_key
-from server.application.agent.context_agent import create_context_agent
 from aiohttp import ClientSession
 
 """Configuring the lifespan """
@@ -49,6 +48,7 @@ def lifespan(app:FastAPI):
     app.state.email_engine_id = EMAIL_ENGINE_ID
     app.state.email_engine_token = EMAIL_ENGINE_ACCESS_TOKEN
     app.state.agent_mail_access_token = AGENT_MAIL_ACCESS_TOKEN
+    app.state.default_domain = DOMAIN_NAME
 
     """Server\'s email format config"""
     app.state.email_text = EMAIL_TEXT_CONFIG
@@ -63,9 +63,9 @@ def lifespan(app:FastAPI):
 
     """Configuring the server\'s Agent info"""
     #Context Agent
-    app.state.context_agent_info = {
+    app.state.triage_agents_info = {
         'openai_api_key':OPENAI_API_KEY,
-        'context_agent_model':CONTEXT_AGENT_MODEL
+        'triage_agent_model':CONTEXT_AGENT_MODEL
     }
 
     #Reasoning Agent 

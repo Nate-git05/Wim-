@@ -2,7 +2,7 @@
 import asyncio
 from google.genai import Client
 from dataclasses import dataclass
-from server.application.agent.triage.context_agent import (
+from server.application.agent.triage_agent import (
     MessageIntent,
     ConversationContext
 )
@@ -13,7 +13,6 @@ import json
 class AgentMessage:
     message_intent:MessageIntent
     context_message:ConversationContext
-
 
 """Configuration for the Reasoning Agent"""
 class ReasoningAgent:
@@ -35,24 +34,10 @@ class ReasoningAgent:
         self.tool_schemas = AGENT_TOOLS_SCHEMAS #list -> tool defined schemas 
         self.tool_map = AGENT_TOOLS_MAP #dict: maps function name -> function wrapper 
 
-    #method configures agent message payload 
+    #method configures agent message payload
     @staticmethod
     def configure_agent_payload(skill:str, message:str):
-        #returns list containing agent message 
-        return [
-            {
-            'message':[
-                {
-                    'role':'system',
-                    'content':skill
-                },
-                {
-                    'role':'user',
-                    'content':message
-                }
-            ]
-        }
-    ]
+        pass
 
     #method to run the reasoning agent 
     async def run_agent(self, 
@@ -62,6 +47,8 @@ class ReasoningAgent:
         agent_skill = skills_dict.get(
             key=agent_message.message_intent
         )
+        if not agent_skill:
+            raise ValueError(f'No reasoning agent skill is configured for message intent {agent_message.message_intent!r}.')
 
         #defining the message payload for the agent 
         context_message_str = agent_message.context_message.model_dump_json() #python schema -> str

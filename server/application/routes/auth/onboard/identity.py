@@ -4,7 +4,8 @@ from fastapi import Depends
 from server.application.routes.auth.onboard.signup import auth_router
 from server.dependency.dependencies import (
     get_relational_database,
-    get_agentmail_client
+    get_agentmail_client,
+    get_default_domain
 )
 from server.models.relational.users.user import Users
 from server.models.relational.agent.agent_address import (
@@ -31,7 +32,7 @@ async def configure_username_address(user_info:UsernameSetup,
                                      user:Annotated[Users, Depends(authenticate_user_session)],
                                      session_db:Annotated[AsyncSession, Depends(get_relational_database)],
                                      agent_mail_api:Annotated[AgentMail, Depends(get_agentmail_client)],
-                                     DEFAULT_DOMAIN:Annotated[str, Depends()]):
+                                     DEFAULT_DOMAIN:Annotated[str, Depends(get_default_domain)]):
     #database query -> check if username exists 
     try:
         username_exists_query = await session_db.execute(select(Users).where(

@@ -1,8 +1,11 @@
 #File for the application dependency getters
 from fastapi.requests import Request
 from fastapi import Depends
-from server.application.agent.context_agent import (
-    create_context_agent
+from server.application.agent.triage_agent import (
+    TriageAgent
+)
+from server.application.agent.reasoning_agent import (
+    ReasoningAgent
 )
 from server.config.database import (
     RelationalDatabase,
@@ -54,6 +57,9 @@ def get_http_client(request:Request):
 def get_agent_mail_access_token(request:Request):
     return request.app.state.agent_mail_access_token
 
+def get_default_domain(request:Request):
+    return request.app.state.default_domain
+
 #Dependency for the server's email HTML/TEXT
 def get_email_configuration(request:Request):
     email_text = request.app.state.email_text
@@ -79,20 +85,35 @@ def get_agentmail_client(request:Request):
 def get_agent_skills(request:Request):
     return request.app.state.agent_skills
 
-#retrieves the context agent object
-def get_context_agent(request:Request,
-                      agent_skills:Annotated[dict, Depends(get_agent_skills)]):
-    context_agent_info:dict = request.app.state.context_agent_info  #retrieving context agent info 
-    try:
-        set_default_openai_key(context_agent_info.get('')) #setting OpenAI api key in memory 
+#creates the triage agent -> Policy, Context, Ticket
+def get_triage_agent(request:Request):
+    #retrieving openAI info
+    triage_agent_info:dict = request.app.state.context_agent_info
 
-        #initializing the context agent 
-        context_agent = create_context_agent(
-            SKILL_CONTENT=agent_skills.get('context'),
-            MODEL_NAME=context_agent_info.get('context_agent_model')
+    try:
+        #loads OpenAI API key into memory
+        set_default_openai_key(triage_agent_info.get('openai_api_key'))
+
+        #initializing the triage agent
+        triage_agent = TriageAgent(
+            MODEL_NAME=triage_agent_info.get('triage_agent_model')
+        )
+        return triage_agent
+    except ValueError as error:
+        raise error
+
+#creates reasoning agent -> Gemini Agent
+def retrieve_reasoning_agent(request:Request):
+    reasoning_agent_info:dict = request.app.state.reasoning_agent_info
+
+    #initializing the reasoning agent 
+    try:
+        reasoning_agent = ReasoningAgent(
+            GOOGLE_GEMINI_API_KEY=reasoning_agent_info.get('google_gemini_api_key'),
+            MODEL_NAME=reasoning_agent_info.get('reasoning_agent_model')
         )
 
-        return context_agent
-    #exception raised -> setting api key in memory 
-    except Exception as error:
+        return reasoning_agent #returns agent 
+    except ValueError as error:
         raise error
+    
