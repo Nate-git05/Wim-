@@ -35,6 +35,10 @@ class Ticket(Base):
     objective:Mapped[str] = mapped_column(String, nullable=False)
     instructions:Mapped[str] = mapped_column(String, nullable=False)
 
+    #contact information
+    user:Mapped[str] = mapped_column(String, nullable=False, unique=False, index=True)
+    user_contact:Mapped[str] = mapped_column(String, nullable=False, unique=False, index=True)
+
     #relationships attributes -> Many to Many relationship
     user_id:Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, unique=False)
     agent_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('user_address.id'), nullable=True, unique=False)

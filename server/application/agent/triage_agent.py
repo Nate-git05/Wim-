@@ -48,6 +48,10 @@ class ConversationContext(BaseModel):
     follow_up:bool | None 
     follow_up_defined:str | None
 
+    #contact attributes 
+    user_channel:str 
+    other_channel:str
+
 #Model for a pending ticket 
 class PendingTicket(BaseModel):
     name:str
@@ -109,39 +113,11 @@ class TriageAgent:
     @staticmethod 
     def retrieve_agent_instruction(agent_type:AgentType,
                                    skills_dict:dict[str, Path]):
-        #match-case for agent type 
-        match agent_type:
-            #context agent
-            case AgentType.CONTEXT:
-                skill_content = skills_dict.get(agent_type.value)
-                if not skill_content:
-                    raise ValueError('No skill is configured for the context agent.')
+        skill_content = skills_dict.get(agent_type.value)
+        if not skill_content:
+            raise ValueError('')
 
-                return skill_content
-
-            #policy agent 
-            case AgentType.POLICY:
-                skill_content = skills_dict.get(agent_type.value)
-                if not skill_content:
-                    raise ValueError('No skill is configured for the policy agent.')
-
-                return skill_content
-
-            #ticket out -> formalized SQL object for nlp for the ticket
-            case AgentType.TICKET:
-                skill_content = skills_dict.get(agent_type.value)
-                if not skill_content:
-                    raise ValueError('No skill is configured for the ticket-out agent.')
-
-                return skill_content
-
-            #ticket in -> defines incoming email on ticket page
-            case AgentType.TICKET_OBJECTIVE:
-                skill_content = skills_dict.get(agent_type.value)
-                if not skill_content:
-                    raise ValueError('No skill is configured for the ticket-in agent.')
-
-                return skill_content #returns skill
+        return skill_content #returns the agents skill
 
     #static method -> returns policy agent message 
     @staticmethod

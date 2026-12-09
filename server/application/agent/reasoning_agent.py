@@ -3,8 +3,10 @@ import asyncio
 from google.genai import Client
 from dataclasses import dataclass
 from server.application.agent.triage_agent import (
-    DefinedTicket,
     ConversationContext
+)
+from server.models.relational.delegations.tickets import (
+    Ticket
 )
 import json
 from enum import StrEnum
@@ -24,7 +26,7 @@ class AgentMessage:
 
     #different messages for the agent 
     context_message:ConversationContext | None 
-    ticket_message:DefinedTicket| None #validates cache string
+    ticket_object:Ticket | None
 
 """Configuration for the Reasoning Agent"""
 class ReasoningAgent:
@@ -46,7 +48,7 @@ class ReasoningAgent:
         self.tool_schemas = AGENT_TOOLS_SCHEMAS #list -> tool defined schemas 
         self.tool_map = AGENT_TOOLS_MAP #dict: maps function name -> function wrapper 
 
-    #method configures agent message payload
+    #method -> returns agent payload 
     @staticmethod
     def configure_agent_payload(message_type:MessageType,
                                 skill:str | None, 
@@ -82,11 +84,15 @@ class ReasoningAgent:
         elif message_type == MessageType.TICKET:
             return [
                 {
+                    'role':'system',
+                    'content':skill
+                },
+                {
                     'role':'user',
                     'content':[
                         {
                             'type':'responding_instructions',
-                            'content':policy
+                            'content':policy 
                         },
                         {
                             'type':'ticket_objective',
@@ -116,40 +122,48 @@ class ReasoningAgent:
     async def run_agent(self, 
                         message_type:MessageType,
                         skills_dict:dict | None,
-                        delegation:str | None,
+                        delegation:str | None, #delegation for the ticket
                         agent_message:AgentMessage | None):
         #retrieving the agents skill -> if context message 
-        if agent_message.context_message:
+        if agent_message.context_message or agent_message.ticket_object:
             agent_skill = skills_dict.get(
                 key=agent_message.context_message.message_intent
             )
             if not agent_skill:
                 raise ValueError(f'No reasoning agent skill is configured for message intent {agent_message.context_message.message_intent!r}.')
 
-        #converting pydantic models -> json str
-        if agent_message.context_message:
+        #messages for the reasoning agent 
+        if message_type == MessageType.CONTEXT:
             reasoning_agent_str = json.dumps(
                 {
                     'thread_summary':agent_message.context_message.thread_summary,
                     'message_summary':agent_message.context_message.message_summary,
-                    'requested_actions':agent_message.context_message.requested_actions
+                    'requested_actions':agent_message.context_message.requested_actions,
+                    'contacts':{
+                        'user':agent_message.context_message.user_channel,
+                        'other':agent_message.context_message.other_channel
+                    }
                 }
             )
-        elif agent_message.ticket_message:
+        elif message_type == MessageType.TICKET:
             reasoning_agent_str = json.dumps(
                 {
-                    'objective':agent_message.ticket_message.objective,
-                    'instruction':agent_message.ticket_message.instructions
+                    'objective':agent_message.ticket_object.objective,
+                    'instruction':agent_message.ticket_object.instructions,
+                    'users':{
+                        'user':agent_message.ticket_object.user,
+                        'other':agent_message.ticket_object.user_contact
+                    }
                 }
             )
 
         #payload for the agent 
         message_payload = self.configure_agent_payload(
             message_type=message_type,
-            skill=agent_skill if message_type == MessageType.CONTEXT else None,
+            skill=agent_skill if (message_type == MessageType.CONTEXT) or (message_type == MessageType.TICKET) else None,
             delegation=delegation if delegation else None,
             policy=agent_message.policy_instructions,
-            message=reasoning_agent_str
+            message=reasoning_agent_str 
         )
 
         """Inner function -> runs reasoning loop"""

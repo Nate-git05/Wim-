@@ -2,6 +2,7 @@
 import yaml
 import pathlib
 from sqlalchemy.orm import DeclarativeBase
+from neomodel import config, get_config
 
 """Configuring the path for the YAML files"""
 #Server config 
@@ -89,6 +90,17 @@ REDIS_HOST = file_content.get('redis_host')
 PORT = file_content.get('redis_port')
 if not all([REDIS_HOST, PORT]):
     raise ValueError('Redis configuration requires redis_host and redis_port.')
+
+#graph -> Neo4j
+NEO4J_URI = file_content.get('neo4j_uri')
+MAX_CONNECTIONS_POOL_SIZE = file_content.get('max_pool_size')
+if not all([NEO4J_URI,
+            MAX_CONNECTIONS_POOL_SIZE]):
+    raise ValueError('')
+
+config = get_config()
+config.database_url = NEO4J_URI #configuring neo4j uri 
+config.max_connection_pool_size = MAX_CONNECTIONS_POOL_SIZE
 
 """Configuring the server\'s API"""
 #AgentMail API
