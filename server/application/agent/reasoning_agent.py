@@ -3,16 +3,28 @@ import asyncio
 from google.genai import Client
 from dataclasses import dataclass
 from server.application.agent.triage_agent import (
-    MessageIntent,
+    DefinedTicket,
     ConversationContext
 )
 import json
+from enum import StrEnum
 
-"""Model for the reasoning agent message"""
+"""Model/Enum for the reasoning agent message"""
+#Enum for the agent 
+class MessageType(StrEnum):
+    OBJECTIVE='objective'
+    TICKET='ticket'
+    CONTEXT='context'
+
+#Model for the agent message 
 @dataclass
 class AgentMessage:
-    message_intent:MessageIntent
-    context_message:ConversationContext
+    message_type:MessageType
+    policy_instructions:str #how agent responds 
+
+    #different messages for the agent 
+    context_message:ConversationContext | None 
+    ticket_message:DefinedTicket| None #validates cache string
 
 """Configuration for the Reasoning Agent"""
 class ReasoningAgent:
@@ -36,25 +48,97 @@ class ReasoningAgent:
 
     #method configures agent message payload
     @staticmethod
-    def configure_agent_payload(skill:str, message:str):
-        pass
-
+    def configure_agent_payload(message_type:MessageType,
+                                skill:str | None, 
+                                delegation:str | None,
+                                policy:str, 
+                                message:str): #message -> Ticket/Objective/Context
+        if message_type == MessageType.CONTEXT:
+            return [
+                {
+                    #system prompt -> llm instructions 
+                    'role':'system',
+                    'content':skill
+                },
+                {
+                    #user message 
+                    'role':'user',
+                    'content':[
+                        {
+                            'type':'responding_instruction',
+                            'content':policy
+                        },
+                        {
+                            'type':'delegation',
+                            'content':delegation
+                        },
+                        {
+                            'type':'context',
+                            'content':message
+                        }
+                    ]
+                }
+            ]
+        elif message_type == MessageType.TICKET:
+            return [
+                {
+                    'role':'user',
+                    'content':[
+                        {
+                            'type':'responding_instructions',
+                            'content':policy
+                        },
+                        {
+                            'type':'ticket_objective',
+                            'content':message 
+                        }
+                    ]
+                }
+            ]
+        elif message_type == MessageType.OBJECTIVE:
+            return [
+                {
+                    'role':'user',
+                    'content':[
+                        {
+                            'type':'responding_instructions',
+                            'content':policy
+                        },
+                        {
+                            'type':'objective',
+                            'content':message
+                        }
+                    ]
+                }
+            ]
+    
     #method to run the reasoning agent 
     async def run_agent(self, 
-                  skills_dict:dict,
-                  agent_message:AgentMessage):
-        #retrieving the agents skill -> message intent 
-        agent_skill = skills_dict.get(
-            key=agent_message.message_intent
-        )
-        if not agent_skill:
-            raise ValueError(f'No reasoning agent skill is configured for message intent {agent_message.message_intent!r}.')
+                        message_type:MessageType,
+                        skills_dict:dict | None,
+                        delegation:str | None,
+                        agent_message:AgentMessage | None):
+        #retrieving the agents skill -> if context message 
+        if agent_message.context_message:
+            agent_skill = skills_dict.get(
+                key=agent_message.context_message.message_intent
+            )
+            if not agent_skill:
+                raise ValueError(f'No reasoning agent skill is configured for message intent {agent_message.context_message.message_intent!r}.')
 
-        #defining the message payload for the agent 
-        context_message_str = agent_message.context_message.model_dump_json() #python schema -> str
+        #converting pydantic models -> json str
+        if agent_message.context_message:
+            reasoning_agent_str = agent_message.context_message.model_dump_json()
+        elif agent_message.ticket_message:
+            reasoning_agent_str = agent_message.ticket_message.model_dump_json()
+
+        #payload for the agent 
         message_payload = self.configure_agent_payload(
-            skill=agent_skill,
-            message=context_message_str
+            message_type=message_type,
+            skill=agent_skill if message_type == MessageType.CONTEXT else None,
+            delegation=delegation if delegation else None,
+            policy=agent_message.policy_instructions,
+            message=reasoning_agent_str
         )
 
         """Inner function -> runs reasoning loop"""
@@ -88,7 +172,7 @@ class ReasoningAgent:
                     for tool_called in agent_tool_calls:
                         #getting function attributes 
                         name = tool_called.name
-                        args = tool_called.arguments
+                        args = json.loads(tool_called.arguments) #loads params -> python dict 
 
                         tool = self.tool_map.get(name) #getting tool that was called 
                         if not tool:
