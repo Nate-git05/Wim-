@@ -128,9 +128,20 @@ class ReasoningAgent:
 
         #converting pydantic models -> json str
         if agent_message.context_message:
-            reasoning_agent_str = agent_message.context_message.model_dump_json()
+            reasoning_agent_str = json.dumps(
+                {
+                    'thread_summary':agent_message.context_message.thread_summary,
+                    'message_summary':agent_message.context_message.message_summary,
+                    'requested_actions':agent_message.context_message.requested_actions
+                }
+            )
         elif agent_message.ticket_message:
-            reasoning_agent_str = agent_message.ticket_message.model_dump_json()
+            reasoning_agent_str = json.dumps(
+                {
+                    'objective':agent_message.ticket_message.objective,
+                    'instruction':agent_message.ticket_message.instructions
+                }
+            )
 
         #payload for the agent 
         message_payload = self.configure_agent_payload(
