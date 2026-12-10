@@ -16,7 +16,9 @@ from server.config.configuration import (
     OPENAI_API_KEY, 
     CONTEXT_AGENT_MODEL,
     GOOGLE_GEMINI_API_KEY,
-    REASONING_AGENT_MODEL
+    REASONING_AGENT_MODEL,
+    NEO4J_URI,
+    MAX_CONNECTIONS_POOL_SIZE
 )
 from server.config.skills.skill_config import (
     CONTEXT_SKILL_FILE_PATH,
@@ -26,22 +28,30 @@ from server.config.database import (
     RelationalDatabase, 
     CacheDatabase
 )
+from neomodel.config import get_config
 from aiohttp import ClientSession
 
 """Configuring the lifespan """
 @asynccontextmanager
 def lifespan(app:FastAPI):
     """Initializing the server's databases"""
+    #relational database -> Postgres
     relational_database = RelationalDatabase(
         uri=POSTGRES_URI
     )
     app.state.relational_database = relational_database #setting the app state -> relational database
 
+    #cache database -> Redis
     cache_database = CacheDatabase(
         redis_host=REDIS_HOST,
         port=PORT
     )
     app.state.cache_db = cache_database
+
+    #graph database -> Neo4j
+    config = get_config()
+    config.database_url = NEO4J_URI #configuring neo4j uri
+    config.max_connection_pool_size = MAX_CONNECTIONS_POOL_SIZE
 
     """Server\'s private attributes"""
     app.state.private_key = PRIVATE_KEY

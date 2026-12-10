@@ -8,17 +8,16 @@ from neomodel import (
 )
 from neomodel.async_.relationship_manager import (
     AsyncRelationshipTo,
-    AsyncRelationshipFrom
+    AsyncRelationshipFrom,
+    AsyncRelationship
 )
-from server.models.graph.users.user_channel import Channels
-from server.models.graph.conversations.conversation import Conversations
 from uuid import UUID
 from datetime import datetime
 
 """Defines the channel for the users email in graph"""
 class EmailChannel(AsyncStructuredNode):
     #identifiers of the model 
-    id:UUID = UniqueIdProperty()
+    uid:UUID = UniqueIdProperty(db_property='id')
     address_id:UUID = UniqueIdProperty()
 
     #properties of the model 
@@ -30,9 +29,9 @@ class EmailChannel(AsyncStructuredNode):
     validated_at:datetime = DateTimeProperty(default_now=True) #when the user comes on 
 
     #relationship attributes 
-    user_channel = AsyncRelationshipFrom(Channels, relation_type='OWNS')
-    email = AsyncRelationshipTo('EmailChannel', relation_type='COMMUNICATES')
-    user_organization = AsyncRelationshipFrom(relation_type='APART_OF')
+    user_channel = AsyncRelationshipFrom('server.models.graph.users.user_channel.Channels', relation_type='OWNS')
+    email_contact = AsyncRelationship('EmailChannel', relation_type='COMMUNICATES') #email it comminicates with
+    user_organization = AsyncRelationshipFrom('server.models.graph.organizations.organization.Organization', relation_type='APART_OF')
 
     #relationship for the conversations 
-    converses = AsyncRelationshipTo(Conversations, 'PARTICIPATES_IN')
+    converses = AsyncRelationshipTo('server.models.graph.conversations.conversation.Conversations', 'PARTICIPATES_IN')

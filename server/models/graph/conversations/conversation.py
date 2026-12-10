@@ -15,7 +15,7 @@ from uuid import UUID
 """Schema defines the conversation between channels in graph"""
 class Conversations(AsyncStructuredNode):
     #unique identifiers 
-    id:UUID = UniqueIdProperty()
+    uid:UUID = UniqueIdProperty(db_property='id')
     conversation_thread_id:UUID = UniqueIdProperty()
 
     #defining attributes of node 

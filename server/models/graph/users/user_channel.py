@@ -15,7 +15,7 @@ from datetime import datetime
 """Schema defines the representation of the user's communication channels"""
 class Channels(AsyncStructuredNode):
     #unique identifiers 
-    id:UUID = UniqueIdProperty() #random uuid for 
+    uid:UUID = UniqueIdProperty(db_property='id')
     user_id:UUID = UniqueIdProperty()
 
     #personal attributes 
@@ -26,4 +26,4 @@ class Channels(AsyncStructuredNode):
     updated_at:datetime = DateTimeProperty(default_now=True)
 
     #relationship attributes -> communication outlets 
-    email:str = AsyncRelationshipTo(EmailChannel, relation_type='OWNS')
+    email = AsyncRelationshipTo(EmailChannel, relation_type='OWNS')

@@ -12,6 +12,8 @@ from server.models.relational.agent.agent_address import (
     AgentAddress,
     AddressState
 )
+from server.models.graph.channels.emails.email_channel import EmailChannel
+from server.models.graph.users.user_channel import Channels
 from server.application.services.auths.utils import (
     authenticate_user_session
 )
@@ -96,7 +98,28 @@ async def configure_username_address(user_info:UsernameSetup,
         user.updated_at = datetime.now(timezone.utc)
 
         new_agent_address.agent_inbox_id = agent_inbox.inbox_id #email address for agent 
-        await session_db.commit()
+
+        #defining agent address in neo4j
+        agent_address_channel = EmailChannel(
+            address_id=new_agent_address.id,
+            email_address=new_agent_address.agent_inbox_id,
+            validated=True,
+            created_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(timezone.utc)
+        )
+
+        #adding the address to the users channel
+        user_channel = await Channels.nodes.get(
+            user_id=new_agent_address.user_id
+        )
+        if not user_channel:
+            raise Exception('Unable to find the user channel for the agent email address.')
+
+        #mapping relationship user channel -> agent address
+        await user_channel.email.connect(agent_address_channel)
+        await agent_address_channel.save() #saves node neo4j
+
+        await session_db.commit() #commiting SQL transaction
     except Exception:
         await session_db.rollback()
         raise HTTPException(

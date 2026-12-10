@@ -96,11 +96,7 @@ NEO4J_URI = file_content.get('neo4j_uri')
 MAX_CONNECTIONS_POOL_SIZE = file_content.get('max_pool_size')
 if not all([NEO4J_URI,
             MAX_CONNECTIONS_POOL_SIZE]):
-    raise ValueError('')
-
-config = get_config()
-config.database_url = NEO4J_URI #configuring neo4j uri 
-config.max_connection_pool_size = MAX_CONNECTIONS_POOL_SIZE
+    raise ValueError('Neo4j configuration requires neo4j_uri and max_pool_size.')
 
 """Configuring the server\'s API"""
 #AgentMail API

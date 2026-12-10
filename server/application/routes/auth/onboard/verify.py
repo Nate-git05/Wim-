@@ -18,6 +18,7 @@ from server.models.relational.auths.authentications import (
     AuthenticationState
 )
 from server.models.relational.users.user import Users
+from server.models.graph.users.user_channel import Channels
 from server.application.services.auths.utils import (
     verify_user_verification, 
     generate_code,
@@ -188,6 +189,15 @@ async def verify_user_code(user_info:UserVerification,
     try:
         verification.updated_at = datetime.now(timezone.utc) #last update for the verification 
         session_db.add(user_authentication)
+
+        #defining users channel node -> Neo4j
+        user_channel = Channels(
+            user_id=verification.user_id,
+            name=verification.name,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc)
+        )
+        await user_channel.save() #saving node to neo4j
 
         await session_db.commit()
     except Exception:

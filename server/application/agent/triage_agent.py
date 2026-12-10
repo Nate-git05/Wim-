@@ -115,7 +115,7 @@ class TriageAgent:
                                    skills_dict:dict[str, Path]):
         skill_content = skills_dict.get(agent_type.value)
         if not skill_content:
-            raise ValueError('')
+            raise ValueError(f'No skill is configured for the {agent_type.value} agent.')
 
         return skill_content #returns the agents skill
 
