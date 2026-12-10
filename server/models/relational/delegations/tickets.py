@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     DateTime
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import (
     Mapped,
     mapped_column
@@ -34,6 +35,9 @@ class Ticket(Base):
     description:Mapped[str] = mapped_column(String, nullable=False)
     objective:Mapped[str] = mapped_column(String, nullable=False)
     instructions:Mapped[str] = mapped_column(String, nullable=False)
+
+    #check ins -> what the model will get back to user to confirm about 
+    check_ins:Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)
 
     #contact information
     user:Mapped[str] = mapped_column(String, nullable=False, unique=False, index=True)

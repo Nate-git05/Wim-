@@ -54,7 +54,8 @@ class ReasoningAgent:
                                 skill:str | None, 
                                 delegation:str | None,
                                 policy:str, 
-                                message:str): #message -> Ticket/Objective/Context
+                                message:str, #message -> Ticket/Objective/Context
+                                check_ins:list[str] | None): 
         if message_type == MessageType.CONTEXT:
             return [
                 {
@@ -97,6 +98,10 @@ class ReasoningAgent:
                         {
                             'type':'ticket_objective',
                             'content':message 
+                        },
+                        {
+                            'type':'check_ins',
+                            'content':check_ins
                         }
                     ]
                 }
@@ -163,7 +168,8 @@ class ReasoningAgent:
             skill=agent_skill if (message_type == MessageType.CONTEXT) or (message_type == MessageType.TICKET) else None,
             delegation=delegation if delegation else None,
             policy=agent_message.policy_instructions,
-            message=reasoning_agent_str 
+            message=reasoning_agent_str,
+            check_ins=agent_message.ticket_object.check_ins if message_type == MessageType.TICKET else None
         )
 
         """Inner function -> runs reasoning loop"""
