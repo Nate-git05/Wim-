@@ -8,6 +8,9 @@ from server.application.agent.triage_agent import (
 from server.models.relational.delegations.tickets import (
     Ticket
 )
+from server.models.relational.delegations.objectives import (
+    Objective
+)
 import json
 from enum import StrEnum
 
@@ -27,6 +30,7 @@ class AgentMessage:
     #different messages for the agent 
     context_message:ConversationContext | None 
     ticket_object:Ticket | None
+    objective_object:Objective | None
 
 """Configuration for the Reasoning Agent"""
 class ReasoningAgent:
@@ -158,6 +162,18 @@ class ReasoningAgent:
                     'users':{
                         'user':agent_message.ticket_object.user,
                         'other':agent_message.ticket_object.user_contact
+                    }
+                }
+            )
+        elif message_type == MessageType.OBJECTIVE:
+            reasoning_agent_str = json.dumps(
+                {
+                    'name':agent_message.objective_object.name,
+                    'objective':agent_message.objective_object.objective,
+                    'instructions':agent_message.objective_object.instructions,
+                    'users':{
+                        'user':agent_message.objective_object.user,
+                        'contacted_user':agent_message.objective_object.contact_user
                     }
                 }
             )

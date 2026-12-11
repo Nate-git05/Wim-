@@ -98,6 +98,15 @@ if not all([NEO4J_URI,
             MAX_CONNECTIONS_POOL_SIZE]):
     raise ValueError('Neo4j configuration requires neo4j_uri and max_pool_size.')
 
+#document -> MongoDB database
+MONGO_DB_URI = file_content.get('mongodb_uri')
+MONGO_PORT = file_content.get('mongo_port')
+if not all([
+    MONGO_PORT,
+    MONGO_DB_URI
+]):
+    raise ValueError('')
+
 """Configuring the server\'s API"""
 #AgentMail API
 AGENT_MAIL_API_KEY = file_content.get('agent_mail_api_key')

@@ -18,7 +18,9 @@ from server.config.configuration import (
     GOOGLE_GEMINI_API_KEY,
     REASONING_AGENT_MODEL,
     NEO4J_URI,
-    MAX_CONNECTIONS_POOL_SIZE
+    MAX_CONNECTIONS_POOL_SIZE, 
+    MONGO_DB_URI, 
+    MONGO_PORT
 )
 from server.config.skills.skill_config import (
     CONTEXT_SKILL_FILE_PATH,
@@ -30,10 +32,12 @@ from server.config.database import (
 )
 from neomodel.config import get_config
 from aiohttp import ClientSession
+from pymongo import AsyncMongoClient
+import beanie
 
 """Configuring the lifespan """
 @asynccontextmanager
-def lifespan(app:FastAPI):
+async def lifespan(app:FastAPI):
     """Initializing the server's databases"""
     #relational database -> Postgres
     relational_database = RelationalDatabase(
@@ -53,6 +57,19 @@ def lifespan(app:FastAPI):
     config.database_url = NEO4J_URI #configuring neo4j uri
     config.max_connection_pool_size = MAX_CONNECTIONS_POOL_SIZE
 
+    #document database -> MongoDB
+    try:
+        mongo_client = AsyncMongoClient(
+            host=MONGO_DB_URI,
+            port=MONGO_PORT
+        )
+        await beanie.init_beanie(
+            database=mongo_client,
+            document_models=[]
+        )
+    except Exception:
+        raise Exception('Unable initialize MongoDB database connection')
+    
     """Server\'s private attributes"""
     app.state.private_key = PRIVATE_KEY
     app.state.email_engine_id = EMAIL_ENGINE_ID
