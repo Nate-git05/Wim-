@@ -106,7 +106,7 @@ if not all([
     MONGO_PORT,
     MONGO_DB_URI
 ]):
-    raise ValueError('')
+    raise ValueError('MongoDB configuration requires mongodb_uri and mongo_port.')
 
 """Configuring the server\'s API"""
 #AgentMail API

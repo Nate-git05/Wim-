@@ -1,7 +1,5 @@
 """FastAPI dependencies for incoming AgentMail webhooks."""
-
 from typing import Annotated
-
 from agentmail import (
     AgentMail,
     MessageReceivedEvent,
@@ -17,29 +15,158 @@ from server.application.schemas.webhooks.enums import (
     WebhookEvents
 )
 from server.application.schemas.webhooks.models import EmailMessage
+from server.application.agent.triage_agent import ContextInput
 from server.config.database import CacheDatabase
+from server.models.graph.channels.emails.email_channel import EmailChannel
+from server.models.relational.agent.agent_address import AgentAddress
+from server.models.relational.channels.email.user_email import UserEmail
+from server.models.graph.organizations.organization import Organization
 from server.dependency.dependencies import (
     get_agentmail_client,
     get_cache_db,
     get_agent_mail_access_token
 )
+from datetime import datetime, timezone
+import asyncio
+import json
 
 """Helper functions -> designed to do specific task"""
 #helper -> returns cache key for recieved event
-def cache_key_recieved(event_id:str):
-    return f'agentmail:recieved:{event_id}'
+def cache_key_recieved(message_id:str):
+    return f'agentmail:recieved:{message_id}'
 
 #helper -> returns cache key for webhook events 
-def cache_key_events(event_type:str,event_id:str):
+def cache_key_events(event_type:str, event_id:str):
     return f'agentmail:{event_type}:{event_id}'
 
+#helper -> retrieves the thread history and formats the context agent input
+async def build_agentmail_context(message,
+                                  thread_id:str | None,
+                                  agent_mail_client:AgentMail,
+                                  policy_instructions:str) -> tuple[dict, ContextInput]:
+    if not thread_id or not message.message_id:
+        raise HTTPException(status_code=400, detail='The AgentMail message is missing a thread or message ID.')
+
+    thread = await asyncio.to_thread(agent_mail_client.threads.get, thread_id=thread_id)
+    thread_history = [
+        {
+            'thread_id':previous_message.thread_id,
+            'from_':previous_message.from_,
+            'to':previous_message.to,
+            'cc':previous_message.cc,
+            'subject':previous_message.subject,
+            'message':previous_message.extracted_text or previous_message.text
+        }
+        for previous_message in thread.messages
+        if previous_message.message_id != message.message_id
+    ]
+    current_email = {
+        'thread_id':thread_id,
+        'message_id':message.message_id,
+        'from_':message.from_,
+        'to':message.to,
+        'subject':message.subject,
+        'message':message.extracted_text or message.text
+    }
+    context_message = ContextInput(
+        policy_instructions=policy_instructions,
+        previous_thread=json.dumps(thread_history) if thread_history else None,
+        current_email=json.dumps(current_email),
+        thread_id=thread_id,
+        agent_channel=True
+    )
+    return current_email, context_message
+
+#Worker -> builds the context for a received webhook message
+async def build_received_event_context(message_response:MessageReceivedEvent,
+                                       agent_mail_client:AgentMail,
+                                       policy_instructions:str) -> tuple[dict, ContextInput]:
+    message = message_response.message
+    return await build_agentmail_context(
+        message=message,
+        thread_id=message_response.thread.thread_id,
+        agent_mail_client=agent_mail_client,
+        policy_instructions=policy_instructions
+    )
+
+#Worker -> builds the context for a full email fetched from AgentMail
+async def build_email_message_context(message:EmailMessage,
+                                       agent_mail_client:AgentMail,
+                                       policy_instructions:str) -> tuple[dict, ContextInput]:
+    return await build_agentmail_context(
+        message=message,
+        thread_id=message.thread_id,
+        agent_mail_client=agent_mail_client,
+        policy_instructions=policy_instructions
+    )
+
 #helper -> checks if user address already in graph 
-async def check_if_address_in_graph():
-    pass
+async def check_if_address_in_graph(contact_address:str,
+                                    user_address:str) -> EmailChannel:
+    try:
+        #getting user node in graph 
+        address_channel = await EmailChannel.nodes.get_or_none(
+            email_address=user_address
+        )
+        if not address_channel:
+            raise Exception('Unable to find the receiving email address in the communication graph.')
+
+        #checks if contact user is in graph
+        existing_channel_email = await EmailChannel.nodes.get_or_none(
+            email_address=contact_address
+        )
+        if existing_channel_email:
+            return  existing_channel_email # if node exists -> return 
+
+        #create new email channel node 
+        new_email_channel = EmailChannel(
+            email_address=contact_address,
+            validated=False,
+            created_at=datetime.now(timezone.utc)
+        )
+        await new_email_channel.save() #saves node in graph
+
+        #relationship -> user node <-> contact node -> address contacts you
+        await new_email_channel.email_contact.connect(address_channel)
+        return new_email_channel 
+    except Exception as error:
+        raise error
 
 #helper -> check if organization is in graph
-async def check_if_org_in_graph():
-    pass
+async def check_if_org_in_graph(organization_address:str,
+                                address_node:EmailChannel,
+                                user_address:str):
+    try:
+        address_channel = await EmailChannel.nodes.get_or_none(
+            email_address=user_address #address for agents email or connected email
+        )
+        if not address_channel:
+            raise Exception('Unable to link the organization because the receiving email address is missing from the graph.')
+
+        #checking if org is in graph 
+        org_domain = organization_address.split('@')[1] #gets the domain of the address
+        organizaion_node = await Organization.nodes.get_or_none(
+            domain=org_domain
+        )
+
+        #check if org exists 
+        if organizaion_node:
+            return #returns if exists 
+
+        org_name = org_domain.split('.')[0] #name of the org
+        new_organization_node = Organization(
+            domain=org_domain,
+            domain_name=org_name,
+            validated=False,
+            created_at=datetime.now(timezone.utc)
+        )
+        await new_organization_node.save()
+
+        #relationship mapping -> contacted and emails under
+        await new_organization_node.contacted_emails.connect(address_channel)
+        await new_organization_node.organization_emails.connect(address_node)
+    except Exception as error:
+        raise error
 
 """Dependency functions -> injects value into route"""
 #Dependency -> validates the agentmail received event
@@ -79,7 +206,7 @@ async def validate_agent_mail_recived_webhook(
         received_event = MessageReceivedEvent(**json_data) #unpacking event object 
 
         # The event consumer records this key after processing succeeds.
-        cache_key = f'agentmail:processed:{received_event.event_id}'
+        cache_key = f'agentmail:processed:{received_event.message.message_id}'
         cache_data = await cache_db.retrieve(
             cache_key=cache_key
         )
@@ -103,6 +230,7 @@ async def validate_agent_mail_recived_webhook(
                 from_=inbox_message.from_,
                 inbox_id=inbox_message.inbox_id,
                 message_id=inbox_message.message_id,
+                thread_id=inbox_message.thread_id,
                 to=inbox_message.to,
                 subject=received_event.message.subject,
                 text=inbox_message.text,

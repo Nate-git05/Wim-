@@ -5,10 +5,11 @@ from pydantic import BaseModel
 #Schema for email message -> >= 64 KiN
 class EmailMessage(BaseModel):
     event_id:str | None = None
-    from_:list[str] | None = None
+    from_:str | None = None
     organization_id:str | None = None
     inbox_id:str | None = None 
     message_id:str | None = None
+    thread_id:str | None = None
     reply_to:str | None = None 
     to:list[str]| None = None 
 

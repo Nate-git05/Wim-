@@ -96,16 +96,15 @@ class ReasoningAgent:
 
     #method to run the reasoning agent
     async def run_agent(self,
-                        message_type:MessageType,
                         delegation:str | None, #delegation for the ticket
                         agent_message:AgentMessage):
         #retrieving the instruction for the delegated task and the email tool guide
-        task_instruction = self.retrieve_agent_instruction(message_type.value)
+        task_instruction = self.retrieve_agent_instruction(agent_message.message_type.value)
         email_tools_skill = self.retrieve_agent_instruction('email_tools')
         system_instruction = f'{task_instruction}\n\n{email_tools_skill}'
 
         #messages for the reasoning agent 
-        if message_type == MessageType.CONTEXT:
+        if agent_message.message_type == MessageType.CONTEXT:
             reasoning_agent_str = json.dumps(
                 {
                     'thread_summary':agent_message.context_message.thread_summary,
@@ -119,7 +118,7 @@ class ReasoningAgent:
                     }
                 }
             )
-        elif message_type == MessageType.TICKET:
+        elif agent_message.message_type == MessageType.TICKET:
             reasoning_agent_str = json.dumps(
                 {
                     'objective':agent_message.ticket_object.objective,
@@ -130,7 +129,7 @@ class ReasoningAgent:
                     }
                 }
             )
-        elif message_type == MessageType.OBJECTIVE:
+        elif agent_message.message_type == MessageType.OBJECTIVE:
             reasoning_agent_str = json.dumps(
                 {
                     'name':agent_message.objective_object.name,
@@ -145,7 +144,7 @@ class ReasoningAgent:
 
         #payload for the agent 
         message_payload = self.configure_agent_payload(
-            message_type=message_type,
+            message_type=agent_message.message_type,
             system_instruction=system_instruction,
             delegation=delegation if delegation else None,
             policy=agent_message.policy_instructions,
@@ -216,8 +215,7 @@ class ReasoningAgent:
             except Exception as error:
                 raise error 
 
-            return 
-        
+            return
         #pushes run_agent to separate thread; inner function keeps app's resource access
         try:
             await asyncio.to_thread(reasoning_loop, payload=message_payload)

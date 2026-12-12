@@ -16,7 +16,9 @@ from server.application.services.webhooks.utils import (
     validate_agent_mail_events,
     validate_agent_mail_recived_webhook,
     check_if_address_in_graph,
-    check_if_org_in_graph
+    check_if_org_in_graph,
+    build_received_event_context,
+    build_email_message_context
 )
 from server.application.schemas.webhooks.models import (
     EmailMessage,
@@ -31,18 +33,17 @@ from server.models.relational.agent.agent_address import (
     AgentAddress,
     AddressState
 )
+from server.application.schemas.webhooks.enums import WebhookEvents
 from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
 from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
-from server.models.graph.organizations.organization import Organization
-from server.models.graph.channels.emails.email_channel import EmailChannel
 from server.application.agent.triage_agent import (
-    ContextInput,
     TriageAgent,
     AgentType
 )
 from server.application.agent.reasoning_agent import (
     AgentMessage, 
-    ReasoningAgent
+    ReasoningAgent, 
+    MessageType
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
@@ -69,8 +70,7 @@ async def agent_mail_recieved(
     agent_mail_client:Annotated[AgentMail, Depends(get_agentmail_client)],
     triage_agent:Annotated[TriageAgent, Depends(get_triage_agent)],
     reasoning_agent:Annotated[ReasoningAgent, Depends(retrieve_reasoning_agent)],
-    skills_dict:Annotated[dict, Depends(get_agent_skills)],
-    LENGTH:int=1
+    skills_dict:Annotated[dict, Depends(get_agent_skills)]
 ):
     #check if event was already sent 
     if not message_response:
@@ -84,7 +84,7 @@ async def agent_mail_recieved(
         if isinstance(message_response, EmailMessage):
             inbox_id = message_response.inbox_id
         else:
-            inbox_id = message_response.message.to
+            inbox_id = message_response.message.inbox_id
 
         #getting agent's inbox
         agent_inbox = agent_mail_client.inboxes.get(
@@ -93,7 +93,7 @@ async def agent_mail_recieved(
     except Exception:
         raise HTTPException(
             status_code=400,
-            detail=''
+            detail='Unable to retrieve the AgentMail inbox for this event.'
         )
 
     #getting the users instructions 
@@ -119,68 +119,34 @@ async def agent_mail_recieved(
 
             #check if policy was found 
             if not accepting_policy:
-                raise Exception('')
+                raise Exception('No accepting policy is configured for this agent address.')
     except ValueError:
         raise HTTPException(
             status_code=400,
-            detail=''
+            detail='The AgentMail inbox has an invalid user ID.'
         )
     except Exception:
         raise HTTPException(
             status_code=500, 
-            detail=''
+            detail='Unable to load the agent address and accepting policy.'
         )
 
-    #building up the message for the context agent 
+    #building up the message for the context agent
     if isinstance(message_response, MessageReceivedEvent):
-        #getting the message thread
-        threads = agent_mail_client.threads.get(
-            thread_id=message_response.thread.thread_id
+        current_email, context_message = await build_received_event_context(
+            message_response=message_response,
+            agent_mail_client=agent_mail_client,
+            policy_instructions=accepting_policy.instructions
         )
 
-        #looping through thread messages
-        thread_lst = [] 
-        for message in threads.messages:
-            message_thread = {
-                'thread_id':message.thread_id,
-                'from_':message.from_,
-                'to':message.to,
-                'cc':message.cc,
-                'subject':message.subject,
-                'message':message.extracted_text,
-            }
-
-            thread_lst.append(message_thread) #appending the thread -> list 
-
-        #current email just sent 
-        current_email = {
-            'thread_id':message_response.message.thread_id,
-            'from_':message_response.message.from_,
-            'to':message_response.message.to,
-            'subject':message_response.message.subject,
-            'message':message_response.message.extracted_text
-        }
-        current_email_str = json.dumps(current_email) 
-
-        #checking length of the lst 
-        if len(thread_lst) <= LENGTH:
-            context_message = ContextInput(
-                policy_instructions=accepting_policy.instructions,
-                previous_thread=None,
-                current_email=current_email_str,
-                agent_channel=True
-            )
-        else:
-            context_message = ContextInput(
-                policy_instructions=accepting_policy.instructions,
-                previous_thread=json.dumps(thread_lst),
-                current_email=current_email_str,
-                agent_channel=True
-            )
-
-    #if email message was passed 
+    #if email message was passed
     else:
-        pass
+        current_email, context_message = await build_email_message_context(
+            message=message_response,
+            agent_mail_client=agent_mail_client,
+            policy_instructions=accepting_policy.instructions
+        )
+
     #running the context and reasoning agents
     try:
         agent_context = await triage_agent.create_run_context_agent(
@@ -189,27 +155,107 @@ async def agent_mail_recieved(
             skills_dict=skills_dict
         )
         if not agent_context.conversation_context:
-            raise Exception('')
+            raise Exception('The Context Agent did not return conversation context.')
 
         #runs helpers checks if the message message sent from user already exists 
-        await check_if_address_in_graph()
+        address_node = await check_if_address_in_graph(
+            address=agent_address,
+            contact_address=current_email.get('from_'),
+            user_address=agent_address.agent_inbox_id
+        )
 
         #checks if org is in graph 
         if agent_context.conversation_context.organization:
-            await check_if_org_in_graph()
+            await check_if_org_in_graph(
+                address=agent_address,
+                organization_address=current_email.get('from_'), 
+                address_node=address_node, 
+                user_address=agent_address.agent_inbox_id
+            )
 
+        responding_policy_query = await session_db.execute(select(EmailRespondingPolicy).where(and_(
+            EmailRespondingPolicy.agent_id_address == agent_address.id,
+            EmailRespondingPolicy.user_id == user_id
+        )))
+        responding_policy = responding_policy_query.scalar_one_or_none()
+
+        #check if policy was queried 
+        if not responding_policy:
+            raise Exception('No responding policy is configured for this agent address.')
+
+        #building up reasoning agent message
+        agent_message = AgentMessage(
+            message_type=MessageType.CONTEXT,
+            policy_instructions=responding_policy.instructions,
+            context_message=agent_context
+        )
+        #running reasoning agent
+        await reasoning_agent.run_agent(
+            delegation=None,
+            agent_message=agent_message
+        )
+
+        #storing message id in cache 
+        cache_key = cache_key_recieved(
+            message_id=current_email['message_id']
+        )
+        await cache_db.insert(
+            key=cache_key, 
+            value=json.dumps(current_email),
+            value_type=CacheValueType.WEBHOOK_EVENT
+        )
     except Exception:
         raise HTTPException(
             status_code=500,
-            detail=''
+            detail='Unable to process the incoming AgentMail message.'
         )
-
 
 """Route for the rejected/delivered webhook event"""
 @agentmail_webhook_router.post('/events')
 async def agentmail_webhook_events(
-    message_response:Annotated[MessageReceivedEvent | MessageRejectedEvent | None, Depends(validate_agent_mail_events)],
-    session_db:Annotated[AsyncSession, Depends(get_relational_database)],
+    message_response:Annotated[MessageDeliveredEvent | MessageRejectedEvent | None, Depends(validate_agent_mail_events)],
     cache_db:Annotated[CacheDatabase, Depends(get_cache_db)]
 ):
-    pass
+    #check if the message was already sent 
+    if not message_response:
+        return DuplicateMessageResponse(
+            response='This AgentMail delivery event was already processed or does not require handling.'
+        )
+
+    #check instance of object
+    if isinstance(message_response, MessageDeliveredEvent):
+        cache_key = cache_key_events(
+            event_type=WebhookEvents.DELIVERED,
+            event_id=message_response.event_id
+        )
+        await cache_db.insert(
+            key=cache_key,
+            value=json.dumps(
+                {
+                    'message_id':message_response.delivery.message_id,
+                    'message_recipients':message_response.delivery.recipients
+                }
+            ),
+            value_type=CacheValueType.WEBHOOK_EVENT
+        )
+        return 
+    elif isinstance(message_response, MessageRejectedEvent):
+        cache_key = cache_key_events(
+            event_type=WebhookEvents.REJECTED,
+            event_id=message_response.event_id
+        )
+        await cache_db.insert(
+            key=cache_key,
+            value=json.dumps(
+                {
+                    'message_id':message_response.reject.message_id,
+                    'reason':message_response.reject.reason
+                }
+            )
+        )
+
+        #raises error if rejected 
+        raise HTTPException(
+            status_code=400,
+            detail='AgentMail rejected the outgoing email.'
+        )

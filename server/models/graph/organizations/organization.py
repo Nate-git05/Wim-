@@ -15,10 +15,11 @@ from uuid import UUID
 
 """Defines the organzation within the graph"""
 class Organization(AsyncStructuredNode):
-    uid:UUID = UniqueIdProperty(db_property='id')
+    id:UUID = UniqueIdProperty(db_property='id')
 
     #properties of the node 
     domain:str = StringProperty()
+    domain_name:str = StringProperty()
     validated:bool = BooleanProperty(default=False)
 
     #audit attributes 
