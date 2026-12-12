@@ -38,7 +38,8 @@ class ReasoningAgent:
                  GOOGLE_GEMINI_API_KEY:str,
                  MODEL_NAME:str,
                  AGENT_TOOLS_SCHEMAS:list[dict],
-                 AGENT_TOOLS_MAP:dict):
+                 AGENT_TOOLS_MAP:dict,
+                 REASONING_SKILLS:dict[str, str]):
         #intializing sdk client -> api key
         try:
             self.agent = Client(
@@ -52,94 +53,56 @@ class ReasoningAgent:
         self.tool_schemas = AGENT_TOOLS_SCHEMAS #list -> tool defined schemas 
         self.tool_map = AGENT_TOOLS_MAP #dict: maps function name -> function wrapper 
 
-    #method -> returns agent payload 
+        self.skills_dict = REASONING_SKILLS
+
+    #method -> retrieves the instruction for a message type or tool guide
+    def retrieve_agent_instruction(self, skill_name:str) -> str:
+        skill = self.skills_dict.get(skill_name)
+        if not skill:
+            raise ValueError(f'No reasoning agent skill is configured for {skill_name!r}.')
+
+        return skill
+
+    #method -> returns the system instructions and user input for Gemini
     @staticmethod
     def configure_agent_payload(message_type:MessageType,
-                                skill:str | None, 
+                                system_instruction:str,
                                 delegation:str | None,
-                                policy:str, 
+                                policy:str,
                                 message:str, #message -> Ticket/Objective/Context
-                                check_ins:list[str] | None): 
+                                check_ins:list[str] | None):
         if message_type == MessageType.CONTEXT:
-            return [
-                {
-                    #system prompt -> llm instructions 
-                    'role':'system',
-                    'content':skill
-                },
-                {
-                    #user message 
-                    'role':'user',
-                    'content':[
-                        {
-                            'type':'responding_instruction',
-                            'content':policy
-                        },
-                        {
-                            'type':'delegation',
-                            'content':delegation
-                        },
-                        {
-                            'type':'context',
-                            'content':message
-                        }
-                    ]
-                }
+            user_content = [
+                {'type':'responding_instruction', 'content':policy},
+                {'type':'delegation', 'content':delegation},
+                {'type':'context', 'content':message}
             ]
         elif message_type == MessageType.TICKET:
-            return [
-                {
-                    'role':'system',
-                    'content':skill
-                },
-                {
-                    'role':'user',
-                    'content':[
-                        {
-                            'type':'responding_instructions',
-                            'content':policy 
-                        },
-                        {
-                            'type':'ticket_objective',
-                            'content':message 
-                        },
-                        {
-                            'type':'check_ins',
-                            'content':check_ins
-                        }
-                    ]
-                }
+            user_content = [
+                {'type':'responding_instructions', 'content':policy},
+                {'type':'ticket_objective', 'content':message},
+                {'type':'check_ins', 'content':check_ins}
             ]
-        elif message_type == MessageType.OBJECTIVE:
-            return [
-                {
-                    'role':'user',
-                    'content':[
-                        {
-                            'type':'responding_instructions',
-                            'content':policy
-                        },
-                        {
-                            'type':'objective',
-                            'content':message
-                        }
-                    ]
-                }
+        else:
+            user_content = [
+                {'type':'responding_instructions', 'content':policy},
+                {'type':'objective', 'content':message}
             ]
-    
-    #method to run the reasoning agent 
-    async def run_agent(self, 
+
+        return {
+            'system_instruction':system_instruction,
+            'input':user_content
+        }
+
+    #method to run the reasoning agent
+    async def run_agent(self,
                         message_type:MessageType,
-                        skills_dict:dict | None,
                         delegation:str | None, #delegation for the ticket
-                        agent_message:AgentMessage | None):
-        #retrieving the agents skill -> if context message 
-        if agent_message.context_message or agent_message.ticket_object:
-            agent_skill = skills_dict.get(
-                key=agent_message.context_message.message_intent
-            )
-            if not agent_skill:
-                raise ValueError(f'No reasoning agent skill is configured for message intent {agent_message.context_message.message_intent!r}.')
+                        agent_message:AgentMessage):
+        #retrieving the instruction for the delegated task and the email tool guide
+        task_instruction = self.retrieve_agent_instruction(message_type.value)
+        email_tools_skill = self.retrieve_agent_instruction('email_tools')
+        system_instruction = f'{task_instruction}\n\n{email_tools_skill}'
 
         #messages for the reasoning agent 
         if message_type == MessageType.CONTEXT:
@@ -147,6 +110,7 @@ class ReasoningAgent:
                 {
                     'thread_summary':agent_message.context_message.thread_summary,
                     'message_summary':agent_message.context_message.message_summary,
+                    'confirmation':agent_message.context_message.confirmation,
                     'requested_actions':agent_message.context_message.requested_actions,
                     'contacts':{
                         'user':agent_message.context_message.user_channel,
@@ -181,7 +145,7 @@ class ReasoningAgent:
         #payload for the agent 
         message_payload = self.configure_agent_payload(
             message_type=message_type,
-            skill=agent_skill if (message_type == MessageType.CONTEXT) or (message_type == MessageType.TICKET) else None,
+            system_instruction=system_instruction,
             delegation=delegation if delegation else None,
             policy=agent_message.policy_instructions,
             message=reasoning_agent_str,
@@ -189,14 +153,15 @@ class ReasoningAgent:
         )
 
         """Inner function -> runs reasoning loop"""
-        def reasoning_loop(message:str,
+        def reasoning_loop(payload:dict,
                            self=self, #reference default value -> object 
                            GENERATION_CONFIG:dict={'tool_choice':'any'}): 
             try:
                 #initial agent interaction 
                 response = self.agent.interactions.create(
                     model=self.agent_name,
-                    input=message,
+                    system_instruction=payload['system_instruction'],
+                    input=json.dumps(payload['input']),
                     tools=self.tool_schemas,
                     generation_config=GENERATION_CONFIG #ensures agent calls atleast one tool 
                 )
@@ -254,9 +219,7 @@ class ReasoningAgent:
         
         #pushes run_agent to separate thread; inner function keeps app's resource access
         try:
-            await asyncio.to_thread(reasoning_loop, self=self, 
-                                    skill_content=agent_skill,
-                                    message=message_payload)
+            await asyncio.to_thread(reasoning_loop, payload=message_payload)
         except ValueError as error:
             raise error 
 

@@ -11,15 +11,6 @@ from dataclasses import dataclass
 import json
 
 """Models/Enums for the context agent"""
-#Enum for the intent of the message
-class MessageIntent(StrEnum):
-    SCHEDULING = "scheduling"
-    NEGOTIATION = "negotiation"
-    CANCELLATION = "cancellation"
-    INQUIRY = "inquiry"
-    INFORMATIONAL = "informational"
-    UNKNOWN = "unknown"
-
 #Model for the input to the agent
 class ContextInput(BaseModel):
     policy_instructions:str #instructions for if agent accepts/declines 
@@ -33,7 +24,6 @@ class ContextInput(BaseModel):
 class ConversationContext(BaseModel):
     #attributes of the model 
     response_needed:bool #determines whether the email worth responding to 
-    message_intent:MessageIntent | None 
     organization:str | None #organization that sent the email
 
     #summary of the thread/message 
@@ -75,7 +65,7 @@ class PolicyAgentMessage:
 #defined policy for the agent
 class DefinedPolicy(BaseModel):
     name:str
-    decription:str
+    description:str
     instructions:str
 
 #Formatted output for the 
@@ -150,7 +140,8 @@ class TriageAgent:
                 'content':{
                     'previous_thread':message.previous_thread,
                     'current_email':message.current_email,
-                    'thread_id':message.thread_id
+                    'thread_id':message.thread_id,
+                    'agent_channel':message.agent_channel
                 }
             }
         ]
@@ -205,7 +196,7 @@ class TriageAgent:
 
     #method -> creates/runs policy agent 
     async def create_run_policy_agent(self,
-                                      policy_message:PolicyProposal,
+                                      policy_message:PolicyAgentMessage,
                                       agent_type:AgentType,
                                       skills_dict:dict[str, Path],
                                       AGENT_NAME:str='Policy Agent'):

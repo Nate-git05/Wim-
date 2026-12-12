@@ -102,7 +102,8 @@ def retrieve_reasoning_agent(request:Request):
             GOOGLE_GEMINI_API_KEY=reasoning_agent_info.get('google_gemini_api_key'),
             MODEL_NAME=reasoning_agent_info.get('reasoning_agent_model'),
             AGENT_TOOLS_SCHEMAS=request.app.state.agent_tool_schemas,
-            AGENT_TOOLS_MAP=request.app.state.agent_tools
+            AGENT_TOOLS_MAP=request.app.state.agent_tools,
+            REASONING_SKILLS=request.app.state.reasoning_skills
         )
 
         return reasoning_agent #returns agent 

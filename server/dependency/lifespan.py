@@ -25,6 +25,13 @@ from server.config.configuration import (
 )
 from server.config.skills.skill_config import (
     CONTEXT_SKILL_FILE_PATH,
+    TICKET_SKILL_FILE_PATH,
+    POLICY_SKILL_FILE_PATH,
+    EMAIL_TOOLS_SKILL_FILE_PATH,
+    REASONING_CONTEXT_SKILL_FILE_PATH,
+    REASONING_TICKET_SKILL_FILE_PATH,
+    REASONING_OBJECTIVE_SKILL_FILE_PATH,
+    read_agent_skill,
     store_agent_skill_content
 )
 from server.config.database import (
@@ -136,7 +143,9 @@ async def lifespan(app:FastAPI):
     """Loading in the Agents skill files"""
     #list of the skill paths
     agent_skill_paths = [
-        CONTEXT_SKILL_FILE_PATH
+        CONTEXT_SKILL_FILE_PATH,
+        TICKET_SKILL_FILE_PATH,
+        POLICY_SKILL_FILE_PATH
     ]
 
     #Stores agent skills keyed by skill name
@@ -144,6 +153,12 @@ async def lifespan(app:FastAPI):
         app.state.agent_skills = store_agent_skill_content(
             agent_skills=agent_skill_paths
         )
+        app.state.reasoning_skills = {
+            'context':read_agent_skill(REASONING_CONTEXT_SKILL_FILE_PATH),
+            'ticket':read_agent_skill(REASONING_TICKET_SKILL_FILE_PATH),
+            'objective':read_agent_skill(REASONING_OBJECTIVE_SKILL_FILE_PATH),
+            'email_tools':read_agent_skill(EMAIL_TOOLS_SKILL_FILE_PATH)
+        }
         yield
     finally:
         await http_client.close()
