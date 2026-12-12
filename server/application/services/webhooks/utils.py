@@ -33,6 +33,14 @@ def cache_key_recieved(event_id:str):
 def cache_key_events(event_type:str,event_id:str):
     return f'agentmail:{event_type}:{event_id}'
 
+#helper -> checks if user address already in graph 
+async def check_if_address_in_graph():
+    pass
+
+#helper -> check if organization is in graph
+async def check_if_org_in_graph():
+    pass
+
 """Dependency functions -> injects value into route"""
 #Dependency -> validates the agentmail received event
 async def validate_agent_mail_recived_webhook(
@@ -98,9 +106,7 @@ async def validate_agent_mail_recived_webhook(
                 to=inbox_message.to,
                 subject=received_event.message.subject,
                 text=inbox_message.text,
-                html=inbox_message.html,
-                extracted_text=inbox_message.extracted_text,
-                extracted_html=inbox_message.extracted_html,
+                extracted_text=inbox_message.extracted_text
             )
     except WebhookVerificationError as error:
         raise HTTPException(status_code=400, detail=str(error))

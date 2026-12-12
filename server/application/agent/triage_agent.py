@@ -16,7 +16,6 @@ class ContextInput(BaseModel):
     policy_instructions:str #instructions for if agent accepts/declines 
     previous_thread:str | None 
     current_email:str
-    thread_id:str | None=None
 
     agent_channel:bool #whether it comes from agent owned channel 
 
@@ -140,7 +139,6 @@ class TriageAgent:
                 'content':{
                     'previous_thread':message.previous_thread,
                     'current_email':message.current_email,
-                    'thread_id':message.thread_id,
                     'agent_channel':message.agent_channel
                 }
             }
@@ -188,10 +186,6 @@ class TriageAgent:
             input=agent_message
         )
         context_output = result.final_output
-        if context_output.conversation_context is not None:
-            #retaining the thread ID provided by the server
-            context_output.conversation_context.thread_id = message.thread_id
-
         return context_output
 
     #method -> creates/runs policy agent 

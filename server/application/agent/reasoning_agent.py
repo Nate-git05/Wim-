@@ -111,6 +111,7 @@ class ReasoningAgent:
                     'thread_summary':agent_message.context_message.thread_summary,
                     'message_summary':agent_message.context_message.message_summary,
                     'confirmation':agent_message.context_message.confirmation,
+                    'actionable':agent_message.context_message.actionable,
                     'requested_actions':agent_message.context_message.requested_actions,
                     'contacts':{
                         'user':agent_message.context_message.user_channel,
