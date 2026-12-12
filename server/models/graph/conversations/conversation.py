@@ -27,5 +27,4 @@ class Conversations(AsyncStructuredNode):
     ended_at:datetime = DateTimeProperty(default_now=True)
 
     #relationships attributes 
-    email_participant_1 = AsyncRelationshipFrom(EmailChannel, 'PARTICIPATES_IN')
-    email_participant_2 = AsyncRelationshipFrom(EmailChannel, 'PARTICIPATES_IN')
+    email_participants = AsyncRelationshipFrom(EmailChannel, 'PARTICIPATES_IN')

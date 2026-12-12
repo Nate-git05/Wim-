@@ -25,6 +25,7 @@ class ContextInput(BaseModel):
     policy_instructions:str #instructions for if agent accepts/declines 
     previous_thread:str | None 
     current_email:str
+    thread_id:str | None=None
 
     agent_channel:bool #whether it comes from agent owned channel 
 
@@ -38,6 +39,7 @@ class ConversationContext(BaseModel):
     #summary of the thread/message 
     message_summary:str
     thread_summary:str | None 
+    thread_id:str | None=None #provider thread ID for the reply worker
 
     #user action needed 
     actionable:bool 
@@ -147,7 +149,8 @@ class TriageAgent:
                 'type':'email_context',
                 'content':{
                     'previous_thread':message.previous_thread,
-                    'current_email':message.current_email
+                    'current_email':message.current_email,
+                    'thread_id':message.thread_id
                 }
             }
         ]
@@ -172,7 +175,7 @@ class TriageAgent:
                                        message:ContextInput,
                                        agent_type:AgentType,
                                        skills_dict:dict[str, Path],
-                                       AGENT_NAME:str='Context Agent') -> ConversationContext:
+                                       AGENT_NAME:str='Context Agent') -> ContextAgentOutput:
         agent_skill = self.retrieve_agent_instruction(
             agent_type=agent_type,
             skills_dict=skills_dict
@@ -193,7 +196,12 @@ class TriageAgent:
             starting_agent=context_agent,
             input=agent_message
         )
-        return result.final_output
+        context_output = result.final_output
+        if context_output.conversation_context is not None:
+            #retaining the thread ID provided by the server
+            context_output.conversation_context.thread_id = message.thread_id
+
+        return context_output
 
     #method -> creates/runs policy agent 
     async def create_run_policy_agent(self,

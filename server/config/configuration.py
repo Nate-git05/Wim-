@@ -60,6 +60,7 @@ except ValueError as error:
 """Configuring server's personal attributes"""
 PRIVATE_KEY = file_content.get('private_key')
 EMAIL_ENGINE_ID = file_content.get('email_engine_id')
+EMAIL_ENGINE_URL = file_content.get('email_engine_url')
 EMAIL_ENGINE_ACCESS_TOKEN = file_content.get('email_engine_access_token')
 DOMAIN_NAME = file_content.get('default_domain')
 if not all([
@@ -128,7 +129,7 @@ if not all([
     raise ValueError('OpenAI configuration requires openai_api_key and context_model_name.')
 
 #Google Gemini API -> Reasoning Agent
-GOOGLE_GEMINI_API_KEY = file_content('google_gemini_api_key')
+GOOGLE_GEMINI_API_KEY = file_content.get('google_gemini_api_key')
 REASONING_AGENT_MODEL = file_content.get('reasoning_model_name')
 if not all([
     GOOGLE_GEMINI_API_KEY,

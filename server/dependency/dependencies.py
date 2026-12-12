@@ -9,9 +9,9 @@ from server.application.agent.reasoning_agent import (
 )
 from server.config.database import (
     RelationalDatabase,
-    APIWrapper
+    APIWrapper,
+    InterventionQueues
 )
-from agents import set_default_openai_key
 from uuid import UUID
 from typing import Annotated
 
@@ -28,6 +28,9 @@ async def get_relational_database(request:Request):
     
 def get_cache_db(request:Request):
     return request.app.state.cache_db
+
+def get_intervention_queues(request:Request) -> InterventionQueues:
+    return request.app.state.intervention_queues
 
 #Configuration dependencies 
 def get_wim_private_key(request:Request):
@@ -87,20 +90,7 @@ def get_agent_skills(request:Request):
 
 #creates the triage agent -> Policy, Context, Ticket
 def get_triage_agent(request:Request):
-    #retrieving openAI info
-    triage_agent_info:dict = request.app.state.context_agent_info
-
-    try:
-        #loads OpenAI API key into memory
-        set_default_openai_key(triage_agent_info.get('openai_api_key'))
-
-        #initializing the triage agent
-        triage_agent = TriageAgent(
-            MODEL_NAME=triage_agent_info.get('triage_agent_model')
-        )
-        return triage_agent
-    except ValueError as error:
-        raise error
+    return TriageAgent(MODEL_NAME=request.app.state.triage_agent_model)
 
 #creates reasoning agent -> Gemini Agent
 def retrieve_reasoning_agent(request:Request):
@@ -110,10 +100,11 @@ def retrieve_reasoning_agent(request:Request):
     try:
         reasoning_agent = ReasoningAgent(
             GOOGLE_GEMINI_API_KEY=reasoning_agent_info.get('google_gemini_api_key'),
-            MODEL_NAME=reasoning_agent_info.get('reasoning_agent_model')
+            MODEL_NAME=reasoning_agent_info.get('reasoning_agent_model'),
+            AGENT_TOOLS_SCHEMAS=request.app.state.agent_tool_schemas,
+            AGENT_TOOLS_MAP=request.app.state.agent_tools
         )
 
         return reasoning_agent #returns agent 
     except ValueError as error:
         raise error
-    

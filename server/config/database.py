@@ -11,6 +11,8 @@ from redis.asyncio import (
 from enum import StrEnum
 from datetime import timedelta
 from agentmail import AgentMail
+from asyncio import Event, Queue
+from uuid import UUID
 
 """Configuring the relational database -> Postgres"""
 class RelationalDatabase:
@@ -94,6 +96,44 @@ class CacheDatabase:
             await self.cache_db.aclose() #async closes cache 
         except RedisError as error:
             raise error
+
+"""Configuring the event queue for agent interventions"""
+class InterventionQueue:
+    def __init__(self):
+        #queue holds pending interventions -> event wakes the waiting consumer
+        self.queue:Queue[dict[str, str | None]] = Queue()
+        self.event = Event()
+
+    #storing the intervention -> signals the waiting consumer
+    async def insert(self, intervention:dict[str, str | None]):
+        await self.queue.put(intervention)
+        self.event.set()
+
+    #waiting for an intervention -> clears the signal once the queue drains
+    async def retrieve(self) -> dict[str, str | None]:
+        while self.queue.empty():
+            await self.event.wait()
+
+        intervention = self.queue.get_nowait()
+        self.queue.task_done() #the queue hands the item off to the consumer
+        if self.queue.empty():
+            self.event.clear()
+
+        return intervention
+
+#Registry -> creates a queue only when a user needs one
+class InterventionQueues:
+    def __init__(self):
+        self.queues:dict[UUID, InterventionQueue] = {}
+
+    #retrieving the queue for the user's UUID
+    def get_queue(self, user_id:UUID) -> InterventionQueue:
+        queue = self.queues.get(user_id)
+        if queue is None:
+            queue = InterventionQueue()
+            self.queues[user_id] = queue
+
+        return queue
 
 """Configuring the server's APIs"""
 class APIWrapper:

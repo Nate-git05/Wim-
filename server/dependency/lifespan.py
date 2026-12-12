@@ -8,6 +8,7 @@ from server.config.configuration import (
     PORT,
     EMAIL_ENGINE_ACCESS_TOKEN,
     EMAIL_ENGINE_ID,
+    EMAIL_ENGINE_URL,
     DOMAIN_NAME,
     EMAIL_TEXT_CONFIG,
     EMAIL_HTML_CONFIG, 
@@ -27,11 +28,26 @@ from server.config.skills.skill_config import (
     store_agent_skill_content
 )
 from server.config.database import (
+    APIWrapper,
     RelationalDatabase, 
-    CacheDatabase
+    CacheDatabase,
+    InterventionQueues
 )
+from server.config.skills.tools_config import configure_tools
+from server.application.agent.tools.schemas.email.reply_schema import (
+    REPLY_TO_EMAIL_SCHEMA,
+    REPLY_TO_AGENTMAIL_EMAIL_SCHEMA
+)
+from server.application.agent.tools.schemas.email.initiate_schema import (
+    INITIATE_EMAIL_SCHEMA,
+    INITIATE_AGENTMAIL_EMAIL_SCHEMA
+)
+from server.application.agent.tools.schemas.email.intervene_schema import INTERVENE_EMAIL_SCHEMA
+from server.models.document.conversations.conversation_thread import ThreadMessage
+from server.models.document.intervene.intervene import Intervene
 from neomodel.config import get_config
 from aiohttp import ClientSession
+from agents import set_default_openai_key
 from pymongo import AsyncMongoClient
 import beanie
 
@@ -64,8 +80,8 @@ async def lifespan(app:FastAPI):
             port=MONGO_PORT
         )
         await beanie.init_beanie(
-            database=mongo_client,
-            document_models=[]
+            database=mongo_client.get_default_database(default='wim'),
+            document_models=[ThreadMessage, Intervene]
         )
     except Exception:
         raise Exception('Unable initialize MongoDB database connection')
@@ -87,13 +103,29 @@ async def lifespan(app:FastAPI):
 
     """Initializing seerver\'s API objects"""
     app.state.agent_mail_api_key = AGENT_MAIL_API_KEY
+    app.state.agent_mail_client = APIWrapper.initialize_agent_mail(AGENT_MAIL_API_KEY)
+    app.state.intervention_queues = InterventionQueues()
+    app.state.agent_tools = await configure_tools(
+        session_factory=relational_database.async_session,
+        http_client=http_client,
+        email_engine_url=EMAIL_ENGINE_URL,
+        email_engine_access_token=EMAIL_ENGINE_ACCESS_TOKEN,
+        agent_mail_client=app.state.agent_mail_client,
+        intervention_queues=app.state.intervention_queues
+    )
+    #loading the tool schemas for the Gemini Interactions API
+    app.state.agent_tool_schemas = [
+        REPLY_TO_EMAIL_SCHEMA,
+        REPLY_TO_AGENTMAIL_EMAIL_SCHEMA,
+        INITIATE_EMAIL_SCHEMA,
+        INITIATE_AGENTMAIL_EMAIL_SCHEMA,
+        INTERVENE_EMAIL_SCHEMA
+    ]
 
     """Configuring the server\'s Agent info"""
-    #Context Agent
-    app.state.triage_agents_info = {
-        'openai_api_key':OPENAI_API_KEY,
-        'triage_agent_model':CONTEXT_AGENT_MODEL
-    }
+    #Triage Agent
+    set_default_openai_key(OPENAI_API_KEY)
+    app.state.triage_agent_model = CONTEXT_AGENT_MODEL
 
     #Reasoning Agent 
     app.state.reasoning_agent_info = {
@@ -112,11 +144,9 @@ async def lifespan(app:FastAPI):
         app.state.agent_skills = store_agent_skill_content(
             agent_skills=agent_skill_paths
         )
-
-    #exceptions raised 
-    except FileNotFoundError as error:
-        raise error
-    except ValueError as error:
-        raise error 
-    except Exception as error:
-        raise error
+        yield
+    finally:
+        await http_client.close()
+        await mongo_client.close()
+        await cache_database.close_cache()
+        await relational_database.dispose_engine()
