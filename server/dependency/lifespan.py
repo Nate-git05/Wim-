@@ -51,6 +51,10 @@ from server.application.agent.tools.schemas.email.initiate_schema import (
     INITIATE_AGENTMAIL_EMAIL_SCHEMA
 )
 from server.application.agent.tools.schemas.email.intervene_schema import INTERVENE_EMAIL_SCHEMA
+from server.application.agent.tools.schemas.email.completion_schema import (
+    COMPLETE_EMAIL_SCHEMA,
+    COMPLETE_AGENTMAIL_EMAIL_SCHEMA
+)
 from server.models.document.conversations.conversation_thread import ThreadMessage
 from server.models.document.intervene.intervene import Intervene
 from neomodel.config import get_config
@@ -129,7 +133,9 @@ async def lifespan(app:FastAPI):
         REPLY_TO_AGENTMAIL_EMAIL_SCHEMA,
         INITIATE_EMAIL_SCHEMA,
         INITIATE_AGENTMAIL_EMAIL_SCHEMA,
-        INTERVENE_EMAIL_SCHEMA
+        INTERVENE_EMAIL_SCHEMA,
+        COMPLETE_EMAIL_SCHEMA,
+        COMPLETE_AGENTMAIL_EMAIL_SCHEMA
     ]
 
     """Configuring the server\'s Agent info"""

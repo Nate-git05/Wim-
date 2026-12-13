@@ -13,6 +13,8 @@ For a delegated inbound conversation, reply in the existing thread. For an outbo
 | `initiate_email` | Starting a new thread for an objective from the user's connected inbox through EmailEngine. | `subject` and `email_text`, the plain-text email body. |
 | `initiate_agentmail_email` | Starting a new thread for an objective from the agent's AgentMail inbox. | `subject` and `email_text`, the plain-text email body. |
 | `intervene_email` | The user needs to confirm a decision or provide information before work can continue. | `summary`, a brief account of the conversation so far, and `confirmation_question`, the specific question the user needs to answer. |
+| `complete_email` | The delegated goal has been reached in a connected EmailEngine conversation. | `summary`, the outcome and the evidence that supports it. |
+| `complete_agentmail_email` | The delegated goal has been reached in an AgentMail conversation. | `summary`, the outcome and the evidence that supports it. |
 
 Each tool handles the steps for its action in one call. Supply the content described in the tool schema. Wim supplies the account, recipient, and conversation details from the delegated task.
 
@@ -26,3 +28,7 @@ When `confirmation` is true, or the responding policy or delegation requires app
 - `sent` means the AgentMail send or reply call succeeded. Report it as sent.
 - If the provider accepted the email and saving the conversation failed, report both outcomes. Avoid sending the email again.
 - If a tool reports missing information or a failed action, use the result to identify what is needed. Keep the mailbox and recipient tied to the delegated task.
+
+## Report completion
+
+Report completion when the conversation supports the outcome the user asked for. If a closing reply is appropriate, send it in the existing thread first. Use the completion tool for that mailbox once the reply is recorded. The completion notice goes to the user in Wim with the assigned goal and the saved exchange. If the result is still ambiguous or approval is outstanding, keep the work open.

@@ -6,10 +6,12 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker
 )
 from server.models.relational.delegations.objectives import Objective
+from server.models.relational.delegations.tickets import Ticket
 from server.config.database import InterventionQueues
 from server.application.agent.tools.definitions.email.intervene_user import (
     retrieve_intervention_user_id,
-    queue_intervention
+    queue_intervention,
+    queue_completion
 )
 from server.application.agent.triage_agent import (
     ContextInput,
@@ -255,11 +257,48 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
 
         return json.dumps({'status':'queued', 'intervention_id':intervention_id})
 
+    #queuing a completion notice for an existing delegation
+    async def report_completion(summary:str,
+                                thread_id:str,
+                                delegation:Ticket | Objective,
+                                provider:str) -> str:
+        try:
+            async with session_factory() as session_db:
+                conversation = json.loads(await retrieve_conversation_object_id(
+                    session_db=session_db,
+                    thread_id=thread_id,
+                    user_id=delegation.user_id
+                ))
+
+            completion_id = await queue_completion(
+                intervention_queues=intervention_queues,
+                user_id=delegation.user_id,
+                conversation_thread_id=UUID(conversation['conversation_thread_id']),
+                thread_id=thread_id,
+                provider=provider,
+                goal=delegation.objective,
+                summary=summary
+            )
+        except Exception as error:
+            return str(error) or 'Unable to queue the completion notice.'
+
+        return json.dumps({'status':'queued', 'completion_id':completion_id})
+
+    #tool wrapper -> reports completion for a connected inbox conversation
+    async def complete_email(summary:str, *, thread_id:str, delegation:Ticket | Objective) -> str:
+        return await report_completion(summary, thread_id, delegation, 'email_engine')
+
+    #tool wrapper -> reports completion for an AgentMail conversation
+    async def complete_agentmail_email(summary:str, *, thread_id:str, delegation:Ticket | Objective) -> str:
+        return await report_completion(summary, thread_id, delegation, 'agentmail')
+
     #registering the email tools by name
     return {
         'reply_to_email':reply_to_email,
         'reply_to_agentmail_email':reply_to_agentmail_email,
         'initiate_email':initiate_email,
         'initiate_agentmail_email':initiate_agentmail_email,
-        'intervene_email':intervene_email
+        'intervene_email':intervene_email,
+        'complete_email':complete_email,
+        'complete_agentmail_email':complete_agentmail_email
     }
