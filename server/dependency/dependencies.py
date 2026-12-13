@@ -42,7 +42,11 @@ def get_wim_private_key(request:Request):
     except Exception as error:
         raise error
 
-    return private_key #returns key -> route 
+    return private_key #returns key -> route
+
+#retrieves the email engine private key
+def get_email_engine_private_key(request:Request):
+    return request.app.state.email_engine_private_key
 
 def get_email_engine_info(request:Request):
     email_engine_id = request.app.state.email_engine_id 
@@ -51,6 +55,7 @@ def get_email_engine_info(request:Request):
     #return dict of email engine info 
     return {
         'email_engine_id':email_engine_id,
+        'email_engine_url':request.app.state.email_engine_url,
         'email_engine_access_token':email_engine_token
     }
 

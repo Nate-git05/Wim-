@@ -29,7 +29,7 @@ class ConversationThread(Base):
     #relationships of the model
     user_id:Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, unique=False)
     agent_address_id:Mapped[UUID] = mapped_column(ForeignKey('agent_address.id'), nullable=False, unique=False)
-    user_address_id:Mapped[UUID] = mapped_column(ForeignKey('user_address.id'), nullable=False, unique=False)
+    user_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('user_address.id'), nullable=True, unique=False)
 
     #audit attributes 
     created_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -32,8 +32,8 @@ class EmailAcceptingPolicy(Base):
 
     #relationship attibutes 
     user_id:Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, unique=False, index=True) #one to many
-    agent_address_id:Mapped[str | None] = mapped_column(ForeignKey('agent_adress.id'), nullable=True, unique=True, index=True) #one to one
-    user_address_id:Mapped[str | None] = mapped_column(ForeignKey('email_address.id'), nullable=True, index=True, unique=True)
+    agent_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('agent_address.id'), nullable=True, unique=True, index=True) #one to one
+    user_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('user_address.id'), nullable=True, index=True, unique=True)
 
     #audit attributes
     created_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

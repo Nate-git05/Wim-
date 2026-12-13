@@ -97,7 +97,8 @@ class ReasoningAgent:
     #method to run the reasoning agent
     async def run_agent(self,
                         delegation:str | None, #delegation for the ticket
-                        agent_message:AgentMessage):
+                        agent_message:AgentMessage, *,
+                        tool_arguments:dict[str, dict] | None=None):
         #retrieving the instruction for the delegated task and the email tool guide
         task_instruction = self.retrieve_agent_instruction(agent_message.message_type.value)
         email_tools_skill = self.retrieve_agent_instruction('email_tools')
@@ -149,77 +150,62 @@ class ReasoningAgent:
             delegation=delegation if delegation else None,
             policy=agent_message.policy_instructions,
             message=reasoning_agent_str,
-            check_ins=agent_message.ticket_object.check_ins if message_type == MessageType.TICKET else None
+            check_ins=agent_message.ticket_object.check_ins if agent_message.message_type == MessageType.TICKET else None
         )
 
-        """Inner function -> runs reasoning loop"""
-        def reasoning_loop(payload:dict,
-                           self=self, #reference default value -> object 
-                           GENERATION_CONFIG:dict={'tool_choice':'any'}): 
-            try:
-                #initial agent interaction 
-                response = self.agent.interactions.create(
-                    model=self.agent_name,
-                    system_instruction=payload['system_instruction'],
-                    input=json.dumps(payload['input']),
-                    tools=self.tool_schemas,
-                    generation_config=GENERATION_CONFIG #ensures agent calls atleast one tool 
-                )
+        #exposing only the tools with server-side arguments for this run
+        tool_arguments = tool_arguments or {}
+        tool_schemas = {
+            schema['name']:schema
+            for schema in self.tool_schemas
+            if schema['name'] in tool_arguments
+        }
 
-                """
-                Agent Execution Loop:
-                - Run continuous reasoning step.
-                - Extract requested tool calls.
-                - Execute each tool with provided arguments and append outputs.
-                """
-                while True:
-                    #steps that hold tools agent called 
-                    agent_tool_calls = [tool for tool in response.steps if tool.type == 'function_call']
+        #running the Gemini requests off the event loop and awaiting the async workers
+        response = await asyncio.to_thread(
+            self.agent.interactions.create,
+            model=self.agent_name,
+            system_instruction=message_payload['system_instruction'],
+            input=json.dumps(message_payload['input']),
+            tools=list(tool_schemas.values())
+        )
+        while True:
+            agent_tool_calls = [step for step in response.steps if step.type == 'function_call']
+            if not agent_tool_calls:
+                return
 
-                    #check if agent made tool call
-                    if not agent_tool_calls:
-                        break 
+            results = []
+            for tool_called in agent_tool_calls:
+                name = tool_called.name
+                tool = self.tool_map.get(name)
+                schema = tool_schemas.get(name)
+                if not tool or not schema:
+                    output = 'This tool is unavailable for the current conversation.'
+                else:
+                    #using only the schema fields supplied by the model
+                    args = tool_called.arguments
+                    if isinstance(args, str):
+                        args = json.loads(args)
+                    parameters = schema['parameters']
+                    if not isinstance(args, dict) or not all(
+                        isinstance(args.get(key), str) for key in parameters['required']
+                    ):
+                        output = 'The tool call is missing required text arguments.'
+                    else:
+                        model_args = {key:args[key] for key in parameters['properties'] if key in args}
+                        output = await tool(**model_args, **tool_arguments[name])
 
-                    results = [] #list to hold result of tool called 
-                    for tool_called in agent_tool_calls:
-                        #getting function attributes 
-                        name = tool_called.name
-                        args = json.loads(tool_called.arguments) #loads params -> python dict 
+                results.append({
+                    'type':'function_result',
+                    'name':name,
+                    'call_id':tool_called.id,
+                    'result':[{'type':'text', 'text':output}]
+                })
 
-                        tool = self.tool_map.get(name) #getting tool that was called 
-                        if not tool:
-                            raise Exception('Unable to locate tool called by agent.')
-
-                        output = tool(**args) #running tool -> unpacks kwargs into tool
-                        output_str = json.dumps(output)
-
-                        #getting result of tool call 
-                        tool_result = {
-                            'type':'function_result',
-                            'name':f'{name}',
-                            'call_id':tool_called.id,
-                            'result':{
-                                'type':'text',
-                                'text':output_str
-                            }
-                        }
-                        results.append(tool_result) #appending result to list 
-
-                    #getting agent response again 
-                    response = self.agent.interactions.create(
-                        model=self.agent,
-                        previous_interaction_id=response.id, #id for the prev response 
-                        tools=self.tool_schemas,
-                        input=results
-                    )
-            except Exception as error:
-                raise error 
-
-            return
-        #pushes run_agent to separate thread; inner function keeps app's resource access
-        try:
-            await asyncio.to_thread(reasoning_loop, payload=message_payload)
-        except ValueError as error:
-            raise error 
-
-        return #returns from outer loop
+            response = await asyncio.to_thread(
+                self.agent.interactions.create,
+                model=self.agent_name,
+                previous_interaction_id=response.id,
+                tools=list(tool_schemas.values()),
+                input=results
+            )

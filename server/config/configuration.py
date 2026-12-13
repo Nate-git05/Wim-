@@ -1,13 +1,18 @@
 #Configuration file for the server -> handles API, dependency configs
 import yaml
 import pathlib
+import os
+import re
 from sqlalchemy.orm import DeclarativeBase
 from neomodel import config, get_config
 
 """Configuring the path for the YAML files"""
 #Server config 
 try:
-    YAML_FILE = pathlib.Path('yaml_files') / 'dev.yaml' #path for the yaml file 
+    environment = os.environ.get('WIM_ENV', 'dev')
+    if environment not in ('dev', 'prod'):
+        raise ValueError('WIM_ENV must be dev or prod.')
+    YAML_FILE = pathlib.Path('yaml_files') / f'{environment}.yaml'
     PARENT_PATH = pathlib.Path(__file__).resolve().parent
     YAML_FILE_PATH = PARENT_PATH / YAML_FILE #path for the yaml file 
 except TypeError as error:
@@ -42,6 +47,24 @@ try:
 except Exception as error:
     raise error
 
+#resolving environment references without storing credentials in YAML
+missing_variables = []
+for key, value in file_content.items():
+    reference = re.fullmatch(r'\$\{([A-Z][A-Z0-9_]*)\}', value) if isinstance(value, str) else None
+    if reference:
+        variable = reference.group(1)
+        value = os.environ.get(variable)
+        if not value:
+            missing_variables.append(variable)
+        file_content[key] = value
+
+if missing_variables:
+    raise ValueError(f'Missing Wim environment variables: {", ".join(missing_variables)}')
+
+for key in ('redis_port', 'max_pool_size', 'mongo_port'):
+    if file_content.get(key) is not None:
+        file_content[key] = int(file_content[key])
+
 #Reading email config file -> YAML data loaded as dict 
 try:
     with open(EMAIL_YAML_FILE_PATH,
@@ -63,9 +86,11 @@ EMAIL_ENGINE_ID = file_content.get('email_engine_id')
 EMAIL_ENGINE_URL = file_content.get('email_engine_url')
 EMAIL_ENGINE_ACCESS_TOKEN = file_content.get('email_engine_access_token')
 DOMAIN_NAME = file_content.get('default_domain')
+EMAIL_ENGINE_PRIVATE_KEY = file_content.get('email_engine_private_key')
 if not all([
     PRIVATE_KEY, EMAIL_ENGINE_ID,
-    EMAIL_ENGINE_ACCESS_TOKEN, DOMAIN_NAME
+    EMAIL_ENGINE_ACCESS_TOKEN, DOMAIN_NAME,
+    EMAIL_ENGINE_PRIVATE_KEY
 ]):
     raise ValueError('Server configuration requires private_key, email_engine_id, email_engine_access_token, and default_domain.')
 

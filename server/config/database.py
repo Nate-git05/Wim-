@@ -90,6 +90,14 @@ class CacheDatabase:
         except RedisError as error:
             raise error
 
+    #appending an item -> Redis creates the list on the first push
+    async def insert_list_item(self, cache_key:str, value:str):
+        await self.cache_db.rpush(cache_key, value)
+
+    #retrieving the items in insertion order
+    async def retrieve_list(self, cache_key:str):
+        return await self.cache_db.lrange(cache_key, 0, -1)
+
     #Closes connection 
     async def close_cache(self):
         try:

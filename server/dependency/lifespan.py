@@ -21,7 +21,8 @@ from server.config.configuration import (
     NEO4J_URI,
     MAX_CONNECTIONS_POOL_SIZE, 
     MONGO_DB_URI, 
-    MONGO_PORT
+    MONGO_PORT,
+    EMAIL_ENGINE_PRIVATE_KEY
 )
 from server.config.skills.skill_config import (
     CONTEXT_SKILL_FILE_PATH,
@@ -97,8 +98,10 @@ async def lifespan(app:FastAPI):
     app.state.private_key = PRIVATE_KEY
     app.state.email_engine_id = EMAIL_ENGINE_ID
     app.state.email_engine_token = EMAIL_ENGINE_ACCESS_TOKEN
+    app.state.email_engine_url = EMAIL_ENGINE_URL
     app.state.agent_mail_access_token = AGENT_MAIL_ACCESS_TOKEN
     app.state.default_domain = DOMAIN_NAME
+    app.state.email_engine_private_key = EMAIL_ENGINE_PRIVATE_KEY
 
     """Server\'s email format config"""
     app.state.email_text = EMAIL_TEXT_CONFIG

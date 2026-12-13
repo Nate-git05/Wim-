@@ -1,0 +1,289 @@
+#File for the webhook for email engine API
+from fastapi.routing import APIRouter
+from fastapi.exceptions import HTTPException
+from fastapi import Depends, Header
+from aiohttp import ClientSession
+from server.application.agent.reasoning_agent import AgentMessage, MessageType, ReasoningAgent
+from server.application.agent.triage_agent import AgentType, ContextInput, TriageAgent
+from server.application.services.webhooks.agentmail_utils import (
+    check_if_address_in_graph,
+    check_if_org_in_graph
+)
+from server.application.services.webhooks.email_engine_utils import (
+    validate_email_engine,
+    email_cache_key,
+    retrieve_email_thread,
+    retrieve_email_text
+)
+from server.application.schemas.webhooks.enums import EmailEngineWebhookEvents
+from server.config.database import CacheDatabase, CacheValueType
+from server.dependency.dependencies import (
+    get_relational_database,
+    get_cache_db,
+    get_http_client,
+    get_email_engine_info,
+    get_agent_skills,
+    get_triage_agent,
+    retrieve_reasoning_agent
+)
+from server.models.relational.channels.email.user_email import UserEmail
+from server.models.relational.conversations.conversation_thread import ConversationThread
+from server.models.relational.agent.agent_address import AgentAddress, AddressState
+from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
+from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Annotated
+from uuid import UUID
+import json
+
+"""global router for email engine webhook"""
+email_engine_router = APIRouter(prefix='/webhook/EmailEngine')
+
+"""Route for received webhook events -> EmailEngine"""
+@email_engine_router.post('/received')
+async def email_engine_received(
+    payload:Annotated[dict, Depends(validate_email_engine)],
+    session_db:Annotated[AsyncSession, Depends(get_relational_database)],
+    cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
+    http_client:Annotated[ClientSession, Depends(get_http_client)],
+    email_engine_info:Annotated[dict, Depends(get_email_engine_info)],
+    skills_dict:Annotated[dict, Depends(get_agent_skills)],
+    triage_agent:Annotated[TriageAgent, Depends(get_triage_agent)],
+    reasoning_agent:Annotated[ReasoningAgent, Depends(retrieve_reasoning_agent)]
+):
+    if payload.get('event') != 'messageNew':
+        return {'response':'EmailEngine event ignored.'}
+
+    #checking the EmailEngine message data
+    message_data = payload.get('data')
+    if not isinstance(message_data, dict):
+        raise HTTPException(status_code=400, detail='The EmailEngine message data must be a JSON object.')
+
+    #ignoring copies from other folders and messages already seen by the provider
+    folder = message_data.get('messageSpecialUse') or payload.get('specialUse')
+    if (folder and folder != '\\Inbox') or (not folder and payload.get('path') != 'INBOX'):
+        return {'response':'EmailEngine message is outside the inbox.'}
+    if not message_data.get('seemsLikeNew', True):
+        return {'response':'EmailEngine message was already seen.'}
+
+    message_id = message_data.get('id')
+    if not isinstance(message_id, str) or not message_id.strip():
+        raise HTTPException(status_code=400, detail='The EmailEngine message ID is required.')
+
+    thread_id = message_data.get('threadId')
+    if thread_id is not None and (not isinstance(thread_id, str) or not thread_id.strip()):
+        raise HTTPException(status_code=400, detail='The EmailEngine thread ID must be a non-empty string.')
+
+    #EmailEngine account ID -> UUID of the connected email row
+    account_id = payload.get('account')
+    if not isinstance(account_id, str):
+        raise HTTPException(status_code=400, detail='The EmailEngine account ID is required.')
+
+    try:
+        user_address_id = UUID(account_id)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail='The EmailEngine account ID must be a connected email UUID.') from error
+
+    #retrieving the user's connected email address
+    user_email_query = await session_db.execute(select(UserEmail).where(
+        UserEmail.id == user_address_id
+    ))
+    user_email = user_email_query.scalar_one_or_none()
+    if not user_email:
+        raise HTTPException(status_code=404, detail='No connected email address was found for this account.')
+
+    user_address = user_email.email_address
+    if not user_address:
+        raise HTTPException(status_code=404, detail='The connected account has no email address.')
+
+    #building the incoming email separately from any saved thread history
+    message_text = message_data.get('text')
+    text_data = message_text if isinstance(message_text, dict) else {}
+    current_email = {
+        'thread_id':thread_id,
+        'message_id':message_id,
+        'sent_at':message_data.get('date'),
+        'subject':message_data.get('subject'),
+        'text_id':text_data.get('id'),
+        'text':text_data.get('plain'),
+        'from':message_data.get('from'),
+        'to':message_data.get('to')
+    }
+
+    #checking the sender and recording the email contact in the graph
+    sender = current_email['from']
+    sender_address = sender.get('address') if isinstance(sender, dict) else None
+    if not isinstance(sender_address, str) or not sender_address:
+        raise HTTPException(status_code=400, detail='The EmailEngine sender address is required.')
+    address_node = await check_if_address_in_graph(
+        contact_address=sender_address,
+        user_address=user_address
+    )
+
+    #checking for a SQL conversation on this connected address
+    conversation_thread = None
+    if thread_id:
+        thread_query = await session_db.execute(select(ConversationThread).where(
+            ConversationThread.thread_id == thread_id,
+            ConversationThread.user_id == user_email.user_id,
+            ConversationThread.user_address_id == user_email.id
+        ))
+        conversation_thread = thread_query.scalar_one_or_none()
+
+    #caching the incoming email until it is delegated
+    if not conversation_thread:
+        await cache_db.insert_list_item(
+            cache_key=email_cache_key(user_email.user_id),
+            value=json.dumps(current_email)
+        )
+        return {'response':'EmailEngine message cached for later processing.'}
+
+    #loading prior messages from the document database
+    thread_history = await retrieve_email_thread(
+        conversation_thread_id=conversation_thread.id,
+        thread_id=conversation_thread.thread_id
+    )
+    thread_history_str = json.dumps(thread_history) #returns the thread history as JSON
+
+    #loading the accepting policy assigned to the connected address
+    accepting_policy_query = await session_db.execute(select(EmailAcceptingPolicy).where(
+        EmailAcceptingPolicy.user_id == user_email.user_id,
+        EmailAcceptingPolicy.user_address_id == user_email.id
+    ))
+    accepting_policy = accepting_policy_query.scalar_one_or_none()
+    if not accepting_policy:
+        return {'response':'No accepting policy is configured for this connected address.'}
+
+    #getting the complete body only when the webhook did not supply it
+    if not isinstance(current_email['text'], str) or text_data.get('hasMore'):
+        base_url = email_engine_info.get('email_engine_url')
+        access_token = email_engine_info.get('email_engine_access_token')
+        if not base_url or not access_token:
+            raise HTTPException(status_code=503, detail='EmailEngine text retrieval is not configured.')
+
+        text_id = current_email['text_id']
+        current_email['text'] = await retrieve_email_text(
+            http_client=http_client,
+            base_url=base_url,
+            access_token=access_token,
+            account_id=account_id,
+            message_id=message_id,
+            text_id=text_id if isinstance(text_id, str) else None
+        )
+
+    current_email_str = json.dumps(current_email)
+    context_message = ContextInput(
+        policy_instructions=accepting_policy.instructions,
+        previous_thread=thread_history_str if thread_history else None,
+        current_email=current_email_str,
+        thread_id=thread_id,
+        agent_channel=False
+    )
+    triage_result = await triage_agent.create_run_context_agent(
+        message=context_message,
+        agent_type=AgentType.CONTEXT,
+        skills_dict=skills_dict
+    )
+    conversation_context = triage_result.conversation_context
+    if conversation_context and conversation_context.organization:
+        #checking the sender's organization even when a reply is unnecessary
+        await check_if_org_in_graph(
+            organization_address=sender_address,
+            address_node=address_node,
+            user_address=user_address
+        )
+
+    if not conversation_context or not (conversation_context.response_needed or conversation_context.confirmation):
+        return {'response':'The current email does not require further action.'}
+
+    #getting the responding policy -> reasoning agent
+    responding_policy_query = await session_db.execute(select(EmailRespondingPolicy).where(
+        EmailRespondingPolicy.user_id == user_email.user_id,
+        EmailRespondingPolicy.user_id_address == user_email.id
+    ))
+    responding_policy = responding_policy_query.scalar_one_or_none()
+    if not responding_policy:
+        return {'response':'No responding policy is configured for this connected address.'}
+
+    #using the webhook address details for tool execution
+    conversation_context = conversation_context.model_copy(update={
+        'thread_id':thread_id,
+        'user_channel':user_address,
+        'other_channel':sender_address
+    })
+
+    #binding only the tools authorized for the current conversation
+    tool_arguments = {}
+    if not conversation_context.confirmation:
+        tool_arguments['reply_to_email'] = {
+            'context':conversation_context,
+            'source':context_message,
+            'user_id':user_email.user_id,
+            'message_id':message_id,
+            'email_engine_account_id':account_id
+        }
+    agent_address_query = await session_db.execute(select(AgentAddress).where(
+        AgentAddress.user_id == user_email.user_id,
+        AgentAddress.address_state == AddressState.ACTIVE.value
+    ))
+    agent_address = agent_address_query.scalar_one_or_none()
+    if agent_address and agent_address.agent_inbox_id:
+        tool_arguments['intervene_email'] = {
+            'context':conversation_context,
+            'user_id':user_email.user_id,
+            'user_address':user_address,
+            'agent_address':agent_address.agent_inbox_id
+        }
+
+    agent_message = AgentMessage(
+        message_type=MessageType.CONTEXT,
+        policy_instructions=responding_policy.instructions,
+        context_message=conversation_context,
+        ticket_object=None,
+        objective_object=None
+    )
+    await reasoning_agent.run_agent(
+        delegation=None,
+        agent_message=agent_message,
+        tool_arguments=tool_arguments
+    )
+    return {'response':'EmailEngine conversation processed.'}
+
+"""Route for outbound delivery events -> EmailEngine"""
+@email_engine_router.post('/events')
+async def email_engine_delivery_events(
+    payload:Annotated[dict, Depends(validate_email_engine)],
+    cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
+    event_id:Annotated[str | None, Header(alias='X-EE-Wh-Event-Id')]=None
+):
+    event_type = payload.get('event')
+    if event_type not in tuple(EmailEngineWebhookEvents):
+        return {'response':'EmailEngine event ignored.'}
+
+    #checking the event before recording it under its stable delivery ID
+    data = payload.get('data')
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail='The EmailEngine delivery event data must be a JSON object.')
+    account_id = payload.get('account')
+    if not event_id or not isinstance(account_id, str) or not account_id:
+        raise HTTPException(status_code=400, detail='The EmailEngine event ID and account are required.')
+
+    #preserving the provider IDs and keeping failed attempts distinct from terminal failures
+    delivery_event = {
+        'event_id':event_id,
+        'event':event_type,
+        'account':account_id,
+        'date':payload.get('date'),
+        'queue_id':data.get('queueId'),
+        'message_id':data.get('messageId'),
+        'error':data.get('error'),
+        'recipient':data.get('recipient'),
+        'response':data.get('response') or data.get('smtpResponse')
+    }
+    await cache_db.insert(
+        key=f'emailengine:delivery:{event_id}',
+        value=json.dumps(delivery_event),
+        value_type=CacheValueType.WEBHOOK_EVENT
+    )
+    return {'response':'EmailEngine delivery event recorded.'}

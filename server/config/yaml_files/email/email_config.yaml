@@ -1,2 +1,14 @@
-email_text:
-email_html:
+email_text: |
+  Your Wim verification code is {verification_code}.
+
+  Enter this code in Wim to continue. If you didn't request it, you can ignore this email.
+
+email_html: |
+  <!doctype html>
+  <html lang="en">
+    <body>
+      <h1>Your Wim verification code</h1>
+      <p><strong>{verification_code}</strong></p>
+      <p>Enter this code in Wim to continue. If you didn't request it, you can ignore this email.</p>
+    </body>
+  </html>

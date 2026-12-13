@@ -10,7 +10,7 @@ from server.dependency.dependencies import (
     get_agentmail_client, 
     get_agent_skills
 )
-from server.application.services.webhooks.utils import (
+from server.application.services.webhooks.agentmail_utils import (
     cache_key_events,
     cache_key_recieved,
     validate_agent_mail_events,
@@ -33,6 +33,7 @@ from server.models.relational.agent.agent_address import (
     AgentAddress,
     AddressState
 )
+from server.models.relational.users.user import Users
 from server.application.schemas.webhooks.enums import WebhookEvents
 from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
 from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
@@ -56,6 +57,7 @@ from agentmail import (
 )
 import json
 from uuid import UUID
+from email.utils import parseaddr
 
 """Router for the AgentMail webhooks"""
 agentmail_webhook_router = APIRouter(prefix='/webhook/AgentMail', 
@@ -109,6 +111,9 @@ async def agent_mail_recieved(
         )))
         agent_address = agent_address_query.scalar_one_or_none()
 
+        if agent_address is None:
+            raise LookupError('No active agent address is configured for this inbox.')
+
         #check if address was queried 
         if agent_address:
             accepting_policy_query = await session_db.execute(select(EmailAcceptingPolicy).where(and_(
@@ -136,7 +141,10 @@ async def agent_mail_recieved(
         current_email, context_message = await build_received_event_context(
             message_response=message_response,
             agent_mail_client=agent_mail_client,
-            policy_instructions=accepting_policy.instructions
+            policy_instructions=accepting_policy.instructions,
+            session_db=session_db,
+            user_id=user_id,
+            agent_address_id=agent_address.id
         )
 
     #if email message was passed
@@ -144,7 +152,10 @@ async def agent_mail_recieved(
         current_email, context_message = await build_email_message_context(
             message=message_response,
             agent_mail_client=agent_mail_client,
-            policy_instructions=accepting_policy.instructions
+            policy_instructions=accepting_policy.instructions,
+            session_db=session_db,
+            user_id=user_id,
+            agent_address_id=agent_address.id
         )
 
     #running the context and reasoning agents
@@ -154,22 +165,25 @@ async def agent_mail_recieved(
             agent_type=AgentType.CONTEXT,
             skills_dict=skills_dict
         )
-        if not agent_context.conversation_context:
+        conversation_context = agent_context.conversation_context
+        if not conversation_context:
             raise Exception('The Context Agent did not return conversation context.')
 
-        #runs helpers checks if the message message sent from user already exists 
+        #using the verified envelope for the graph and the reply tools
+        sender_address = parseaddr(current_email.get('from_') or '')[1]
+        if not sender_address:
+            raise HTTPException(status_code=400, detail='The AgentMail sender address is required.')
+
         address_node = await check_if_address_in_graph(
-            address=agent_address,
-            contact_address=current_email.get('from_'),
+            contact_address=sender_address,
             user_address=agent_address.agent_inbox_id
         )
 
         #checks if org is in graph 
-        if agent_context.conversation_context.organization:
+        if conversation_context.organization:
             await check_if_org_in_graph(
-                address=agent_address,
-                organization_address=current_email.get('from_'), 
-                address_node=address_node, 
+                organization_address=sender_address,
+                address_node=address_node,
                 user_address=agent_address.agent_inbox_id
             )
 
@@ -183,17 +197,44 @@ async def agent_mail_recieved(
         if not responding_policy:
             raise Exception('No responding policy is configured for this agent address.')
 
-        #building up reasoning agent message
-        agent_message = AgentMessage(
-            message_type=MessageType.CONTEXT,
-            policy_instructions=responding_policy.instructions,
-            context_message=agent_context
-        )
-        #running reasoning agent
-        await reasoning_agent.run_agent(
-            delegation=None,
-            agent_message=agent_message
-        )
+        if conversation_context.response_needed or conversation_context.confirmation:
+            #binding the conversation and keeping confirmation ahead of any reply
+            conversation_context = conversation_context.model_copy(update={
+                'user_channel':agent_address.agent_inbox_id,
+                'other_channel':sender_address
+            })
+            tool_arguments = {}
+            if not conversation_context.confirmation:
+                tool_arguments['reply_to_agentmail_email'] = {
+                    'context':conversation_context,
+                    'source':context_message,
+                    'user_id':user_id,
+                    'message_id':current_email['message_id'],
+                    'agent_mail_inbox_id':agent_address.agent_inbox_id
+                }
+
+            user_query = await session_db.execute(select(Users.email).where(Users.id == user_id))
+            user_email = user_query.scalar_one_or_none()
+            if user_email:
+                tool_arguments['intervene_email'] = {
+                    'context':conversation_context,
+                    'user_id':user_id,
+                    'user_address':user_email,
+                    'agent_address':agent_address.agent_inbox_id
+                }
+
+            agent_message = AgentMessage(
+                message_type=MessageType.CONTEXT,
+                policy_instructions=responding_policy.instructions,
+                context_message=conversation_context,
+                ticket_object=None,
+                objective_object=None
+            )
+            await reasoning_agent.run_agent(
+                delegation=None,
+                agent_message=agent_message,
+                tool_arguments=tool_arguments
+            )
 
         #storing message id in cache 
         cache_key = cache_key_recieved(
@@ -204,6 +245,9 @@ async def agent_mail_recieved(
             value=json.dumps(current_email),
             value_type=CacheValueType.WEBHOOK_EVENT
         )
+        return DuplicateMessageResponse(response='AgentMail message processed.')
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(
             status_code=500,
@@ -238,7 +282,7 @@ async def agentmail_webhook_events(
             ),
             value_type=CacheValueType.WEBHOOK_EVENT
         )
-        return 
+        return DuplicateMessageResponse(response='AgentMail delivery recorded.')
     elif isinstance(message_response, MessageRejectedEvent):
         cache_key = cache_key_events(
             event_type=WebhookEvents.REJECTED,
@@ -251,11 +295,8 @@ async def agentmail_webhook_events(
                     'message_id':message_response.reject.message_id,
                     'reason':message_response.reject.reason
                 }
-            )
+            ),
+            value_type=CacheValueType.WEBHOOK_EVENT
         )
 
-        #raises error if rejected 
-        raise HTTPException(
-            status_code=400,
-            detail='AgentMail rejected the outgoing email.'
-        )
+        return DuplicateMessageResponse(response='AgentMail rejection recorded.')

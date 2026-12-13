@@ -31,7 +31,7 @@ class EmailRespondingPolicy(Base):
     #relationship attributes 
     user_id:Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, unique=False, index=True) 
     agent_id_address:Mapped[UUID | None] = mapped_column(ForeignKey('agent_address.id'), nullable=True, unique=True)
-    user_id_address:Mapped[UUID | None] = mapped_column(ForeignKey('users_address.id'), nullable=True, unique=True)
+    user_id_address:Mapped[UUID | None] = mapped_column(ForeignKey('user_address.id'), nullable=True, unique=True)
 
     #audit attributes 
     created_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

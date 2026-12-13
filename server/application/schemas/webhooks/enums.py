@@ -13,3 +13,10 @@ class MessageRecievedTypes(StrEnum):
     RECIEVED_SPAM='message.received.spam'
     RECIEVED_BLOCKED='message.received.blocked'
     RECIEVED_UNAUTHENTICATED='message.received.unauthenticated'
+
+#Webhook events for Email Engine API
+class EmailEngineWebhookEvents(StrEnum):
+    SENT='messageSent'
+    DELIVERY_ERROR='messageDeliveryError'
+    FAILED='messageFailed'
+    BOUNCE='messageBounce'

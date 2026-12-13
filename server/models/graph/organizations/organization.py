@@ -15,7 +15,7 @@ from uuid import UUID
 
 """Defines the organzation within the graph"""
 class Organization(AsyncStructuredNode):
-    id:UUID = UniqueIdProperty(db_property='id')
+    uid:UUID = UniqueIdProperty(db_property='id')
 
     #properties of the node 
     domain:str = StringProperty()

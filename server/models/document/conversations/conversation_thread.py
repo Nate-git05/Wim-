@@ -11,6 +11,7 @@ class ThreadMessage(Document):
     conversation_thread_id:UUID
 
     #attribute of the message 
+    subject:str | None=None
     incoming_message:str 
     replying_message:str
 

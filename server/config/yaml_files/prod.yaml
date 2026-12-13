@@ -1,18 +1,21 @@
-private_key:
-email_engine_id:
-email_engine_url:
-email_engine_access_token:
-default_domain:
-postgres_uri:
-redis_host:
-redis_port:
-neo4j_uri:
-max_pool_size:
-mongodb_uri:
-mongo_port:
-agent_mail_api_key:
-agent_mail_access_token:
-openai_api_key:
-context_model_name:
-google_gemini_api_key:
-reasoning_model_name:
+private_key: ${WIM_PRIVATE_KEY}
+email_engine_id: ${WIM_EMAIL_ENGINE_ID}
+email_engine_url: ${WIM_EMAIL_ENGINE_URL}
+email_engine_access_token: ${WIM_EMAIL_ENGINE_ACCESS_TOKEN}
+email_engine_private_key: ${WIM_EMAIL_ENGINE_PRIVATE_KEY}
+default_domain: ${WIM_DEFAULT_DOMAIN}
+
+postgres_uri: ${WIM_POSTGRES_URI}
+redis_host: ${WIM_REDIS_HOST}
+redis_port: ${WIM_REDIS_PORT}
+neo4j_uri: ${WIM_NEO4J_URI}
+max_pool_size: ${WIM_MAX_POOL_SIZE}
+mongodb_uri: ${WIM_MONGODB_URI}
+mongo_port: ${WIM_MONGO_PORT}
+
+agent_mail_api_key: ${WIM_AGENT_MAIL_API_KEY}
+agent_mail_access_token: ${WIM_AGENT_MAIL_ACCESS_TOKEN}
+openai_api_key: ${WIM_OPENAI_API_KEY}
+context_model_name: ${WIM_CONTEXT_MODEL_NAME}
+google_gemini_api_key: ${WIM_GOOGLE_GEMINI_API_KEY}
+reasoning_model_name: ${WIM_REASONING_MODEL_NAME}
