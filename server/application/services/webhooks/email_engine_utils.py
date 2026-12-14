@@ -3,16 +3,17 @@ from fastapi.exceptions import HTTPException
 from fastapi.requests import Request
 from fastapi import Depends
 from aiohttp import ClientError, ClientSession
+from server.application.agent.triage_agent import PendingTicket
 from server.models.document.conversations.conversation_thread import ThreadMessage
 from server.dependency.dependencies import (
     get_email_engine_private_key
 )
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime, timezone
 from urllib.parse import quote
 from base64 import urlsafe_b64encode
-from server.config.database import CacheDatabase
+from server.config.database import CacheDatabase, CacheValueType
 import hmac 
 import hashlib
 import json
@@ -22,13 +23,60 @@ import json
 def email_cache_key(user_id:UUID) -> str:
     return f'email:cache:{user_id}'
 
-#helper -> returns cached emails newest first by the message's sent time
+#helper -> scopes pending ticket information to both the ticket and its owner
+def ticket_info_cache_key(ticket_id:UUID, user_id:UUID) -> str:
+    return f'ticket:inforation:{ticket_id}:{user_id}'
+
+#helper -> returns the key for the original email behind a pending ticket
+def ticket_email_cache_key(ticket_id:UUID, user_id:UUID) -> str:
+    return f'ticket:email:{ticket_id}:{user_id}'
+
+#Worker -> caches the list entry, triage preview, and original email separately
+async def cache_pending_ticket(cache_db:CacheDatabase,
+                               user_id:UUID,
+                               account_id:str,
+                               ticket:PendingTicket,
+                               current_email:dict):
+    ticket_id = uuid4()
+    info_key = ticket_info_cache_key(ticket_id, user_id)
+    pending_ticket = {
+        'id':str(ticket_id),
+        'name':ticket.name,
+        'created_at':datetime.now(timezone.utc).isoformat(),
+        'info_key':info_key
+    }
+
+    #keeping only the email fields needed to display or reply later
+    email_details = {
+        key:current_email.get(key)
+        for key in ('thread_id', 'message_id', 'sent_at', 'subject', 'text', 'from', 'to')
+    }
+    email_details['account_id'] = account_id
+    await cache_db.insert(
+        key=ticket_email_cache_key(ticket_id, user_id),
+        value=json.dumps(email_details),
+        value_type=CacheValueType.PENDING_EMAIL
+    )
+
+    #saving the triage preview before the list points to it
+    await cache_db.insert(
+        key=info_key,
+        value=json.dumps({'id':str(ticket_id), **ticket.model_dump()}),
+        value_type=CacheValueType.PENDING_EMAIL
+    )
+    await cache_db.insert_list_item(
+        cache_key=email_cache_key(user_id),
+        value=json.dumps(pending_ticket),
+        value_type=CacheValueType.PENDING_EMAIL
+    )
+
+#helper -> returns the pending entries newest first
 async def retrieve_cached_emails(cache_db:CacheDatabase, user_id:UUID) -> list[dict]:
     cached_items = await cache_db.retrieve_list(email_cache_key(user_id))
     emails = [json.loads(item) for item in cached_items]
 
     def sent_time(email:dict) -> datetime:
-        sent_at = email.get('sent_at')
+        sent_at = email.get('created_at') or email.get('sent_at')
         if isinstance(sent_at, str):
             try:
                 parsed = datetime.fromisoformat(sent_at)

@@ -17,11 +17,19 @@ For a new conversation, set `response_needed` to true when the email warrants fu
 
 For an existing thread, use the current email and available history to decide whether anything needs further handling. Acknowledge uncertainty in the summary when history is missing or incomplete. Do not infer that a thread is new or undelegated solely because its history was unavailable.
 
-For an eligible new email on a connected inbox, return a `pending_ticket` for review. Give it a concise `name`, the sender's `organization` if known or an empty string when unknown, and a factual `summary` the user can review before delegating. Return null for `pending_ticket` for activity on the dedicated AgentMail channel, an existing thread, or an email that does not qualify. Wim verifies the thread and delegation state before surfacing a pending ticket.
+## Pending ticket
+
+For an eligible new email on a connected inbox, return a `pending_ticket` for review. Give it a concise `name` and a factual `summary` the user can review before delegating. Use the organization rules below for `organization` and return an empty string when the sender's organization cannot be established. Return null for `pending_ticket` for activity on the dedicated AgentMail channel, an existing thread, or an email that does not qualify. Wim verifies the thread and delegation state before surfacing a pending ticket.
+
+## Organization identification
+
+Use the actual sender address to assess whether its domain represents an organization. Consumer email domains such as `gmail.com`, `outlook.com`, and `yahoo.com` identify a mailbox provider. For a sender on one of these or another consumer email domain, use null for `conversation_context.organization` and an empty string for `pending_ticket.organization`. A consumer address can still qualify for a pending ticket under the accepting policy.
+
+For a custom sender domain, name the organization only when the address and available context support the identification. Treat claimed affiliations as unverified.
 
 ## Conversation context
 
-- `organization` names the organization the sender appears to represent. Use null when it cannot be identified. Treat claimed affiliations as unverified.
+- `organization` names the organization identified under the rules above. Use null when it cannot be identified.
 - `message_summary` captures the sender's purpose, requests, deadlines, terms, and other facts needed to understand the current email.
 - `thread_summary` captures previous decisions, commitments, and unresolved matters. Use null when no history is supplied.
 - `thread_id` is the provider thread ID supplied by Wim. Use null when unavailable.

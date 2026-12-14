@@ -29,6 +29,7 @@ from server.config.database import (
     CacheValueType
 )
 from server.models.relational.conversations.conversation_thread import ConversationThread
+from server.application.services.webhooks.delegation_utils import retrieve_active_delegation
 from server.models.relational.agent.agent_address import (
     AgentAddress,
     AddressState
@@ -198,6 +199,17 @@ async def agent_mail_recieved(
             raise Exception('No responding policy is configured for this agent address.')
 
         if conversation_context.response_needed or conversation_context.confirmation:
+            #AgentMail uses the standing policy and any active objective for this thread
+            thread_query = await session_db.execute(select(ConversationThread).where(
+                ConversationThread.thread_id == current_email['thread_id'],
+                ConversationThread.user_id == user_id,
+                ConversationThread.agent_address_id == agent_address.id
+            ))
+            conversation_thread = thread_query.scalar_one_or_none()
+            objective = await retrieve_active_delegation(
+                session_db, conversation_thread, allow_ticket=False
+            ) if conversation_thread else None
+
             #binding the conversation and keeping confirmation ahead of any reply
             conversation_context = conversation_context.model_copy(update={
                 'user_channel':agent_address.agent_inbox_id,
@@ -212,6 +224,11 @@ async def agent_mail_recieved(
                     'message_id':current_email['message_id'],
                     'agent_mail_inbox_id':agent_address.agent_inbox_id
                 }
+                if objective:
+                    tool_arguments['complete_agentmail_email'] = {
+                        'thread_id':conversation_thread.thread_id,
+                        'delegation':objective
+                    }
 
             user_query = await session_db.execute(select(Users.email).where(Users.id == user_id))
             user_email = user_query.scalar_one_or_none()
@@ -228,10 +245,10 @@ async def agent_mail_recieved(
                 policy_instructions=responding_policy.instructions,
                 context_message=conversation_context,
                 ticket_object=None,
-                objective_object=None
+                objective_object=objective
             )
             await reasoning_agent.run_agent(
-                delegation=None,
+                delegation=objective.instructions if objective else None,
                 agent_message=agent_message,
                 tool_arguments=tool_arguments
             )

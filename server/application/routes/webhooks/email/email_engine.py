@@ -11,12 +11,13 @@ from server.application.services.webhooks.agentmail_utils import (
 )
 from server.application.services.webhooks.email_engine_utils import (
     validate_email_engine,
-    email_cache_key,
+    cache_pending_ticket,
     retrieve_email_thread,
     retrieve_email_text
 )
 from server.application.schemas.webhooks.enums import EmailEngineWebhookEvents
 from server.application.schemas.webhooks.models import EmailEngineWebhookResponse
+from server.application.services.webhooks.delegation_utils import retrieve_active_delegation
 from server.config.database import CacheDatabase, CacheValueType
 from server.dependency.dependencies import (
     get_relational_database,
@@ -29,6 +30,8 @@ from server.dependency.dependencies import (
 )
 from server.models.relational.channels.email.user_email import UserEmail
 from server.models.relational.conversations.conversation_thread import ConversationThread
+from server.models.relational.delegations.tickets import Ticket
+from server.models.relational.delegations.objectives import Objective
 from server.models.relational.agent.agent_address import AgentAddress, AddressState
 from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
 from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
@@ -137,21 +140,13 @@ async def email_engine_received(
         ))
         conversation_thread = thread_query.scalar_one_or_none()
 
-    #caching the incoming email until it is delegated
-    if not conversation_thread:
-        await cache_db.insert_list_item(
-            cache_key=email_cache_key(user_email.user_id),
-            value=json.dumps(current_email),
-            value_type=CacheValueType.PENDING_EMAIL
-        )
-        return EmailEngineWebhookResponse(response='EmailEngine message cached for later processing.')
-
     #loading prior messages from the document database
-    thread_history = await retrieve_email_thread(
-        conversation_thread_id=conversation_thread.id,
-        thread_id=conversation_thread.thread_id
-    )
-    thread_history_str = json.dumps(thread_history) #returns the thread history as JSON
+    thread_history = []
+    if conversation_thread:
+        thread_history = await retrieve_email_thread(
+            conversation_thread_id=conversation_thread.id,
+            thread_id=conversation_thread.thread_id
+        )
 
     #loading the accepting policy assigned to the connected address
     accepting_policy_query = await session_db.execute(select(EmailAcceptingPolicy).where(
@@ -182,7 +177,7 @@ async def email_engine_received(
     current_email_str = json.dumps(current_email)
     context_message = ContextInput(
         policy_instructions=accepting_policy.instructions,
-        previous_thread=thread_history_str if thread_history else None,
+        previous_thread=json.dumps(thread_history) if thread_history else None,
         current_email=current_email_str,
         thread_id=thread_id,
         agent_channel=False
@@ -206,8 +201,27 @@ async def email_engine_received(
     except Exception as error:
         raise HTTPException(status_code=500, detail='Unable to update the organization in the communication graph.') from error
 
+    #caching only the pending tickets approved by triage for review
+    if not conversation_thread:
+        if not triage_result.pending_ticket:
+            return EmailEngineWebhookResponse(response='The current email does not qualify as a pending ticket.')
+
+        await cache_pending_ticket(
+            cache_db=cache_db,
+            user_id=user_email.user_id,
+            account_id=account_id,
+            ticket=triage_result.pending_ticket,
+            current_email=current_email
+        )
+        return EmailEngineWebhookResponse(response='EmailEngine message cached as a pending ticket.')
+
     if not conversation_context or not (conversation_context.response_needed or conversation_context.confirmation):
         return EmailEngineWebhookResponse(response='The current email does not require further action.')
+
+    #connected inboxes require an active delegation before reasoning can act
+    delegation = await retrieve_active_delegation(session_db, conversation_thread, allow_ticket=True)
+    if not delegation:
+        return EmailEngineWebhookResponse(response='No active delegation is assigned to this conversation.')
 
     #getting the responding policy -> reasoning agent
     responding_policy_query = await session_db.execute(select(EmailRespondingPolicy).where(
@@ -235,6 +249,10 @@ async def email_engine_received(
             'message_id':message_id,
             'email_engine_account_id':account_id
         }
+        tool_arguments['complete_email'] = {
+            'thread_id':conversation_thread.thread_id,
+            'delegation':delegation
+        }
     agent_address_query = await session_db.execute(select(AgentAddress).where(
         AgentAddress.user_id == user_email.user_id,
         AgentAddress.address_state == AddressState.ACTIVE.value
@@ -252,11 +270,11 @@ async def email_engine_received(
         message_type=MessageType.CONTEXT,
         policy_instructions=responding_policy.instructions,
         context_message=conversation_context,
-        ticket_object=None,
-        objective_object=None
+        ticket_object=delegation if isinstance(delegation, Ticket) else None,
+        objective_object=delegation if isinstance(delegation, Objective) else None
     )
     await reasoning_agent.run_agent(
-        delegation=None,
+        delegation=delegation.instructions,
         agent_message=agent_message,
         tool_arguments=tool_arguments
     )
