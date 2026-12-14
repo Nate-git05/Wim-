@@ -43,6 +43,8 @@ class RelationalDatabase:
 class CacheValueType(StrEnum):
     VERIFICATION = 'verification'
     WEBHOOK_EVENT = 'webhook_event'
+    PENDING_EMAIL = 'pending_email'
+    INTERVENTION = 'intervention'
 
 #Wrapper for the cache database 
 class CacheDatabase:
@@ -64,6 +66,8 @@ class CacheDatabase:
                 return int(duration.total_seconds()) #returns 10 minutes in seconds 
             case CacheValueType.WEBHOOK_EVENT:
                 return int(timedelta(hours=48).total_seconds())
+            case CacheValueType.PENDING_EMAIL | CacheValueType.INTERVENTION:
+                return int(timedelta(days=3).total_seconds())
 
     #CRUD methods 
     #Create 
@@ -91,8 +95,16 @@ class CacheDatabase:
             raise error
 
     #appending an item -> Redis creates the list on the first push
-    async def insert_list_item(self, cache_key:str, value:str):
-        await self.cache_db.rpush(cache_key, value)
+    async def insert_list_item(self, cache_key:str, value:str, value_type:CacheValueType | None=None):
+        if value_type is None:
+            await self.cache_db.rpush(cache_key, value)
+            return
+
+        #pushing the item and setting the list expiration together
+        async with self.cache_db.pipeline(transaction=True) as pipeline:
+            pipeline.rpush(cache_key, value)
+            pipeline.expire(cache_key, self.get_exp_time(value_type))
+            await pipeline.execute()
 
     #retrieving the items in insertion order
     async def retrieve_list(self, cache_key:str):

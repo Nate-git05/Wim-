@@ -14,6 +14,12 @@ from sqlalchemy.orm import (
 )
 from uuid import UUID
 from datetime import datetime
+from enum import StrEnum
+
+#states for a delegated ticket
+class TicketState(StrEnum):
+    ACTIVE='ACTIVE'
+    COMPLETED='COMPLETED'
 
 """SQL model -> defines what the agent will do from incoming email"""
 class Ticket(Base):
@@ -35,6 +41,10 @@ class Ticket(Base):
     description:Mapped[str] = mapped_column(String, nullable=False)
     objective:Mapped[str] = mapped_column(String, nullable=False)
     instructions:Mapped[str] = mapped_column(String, nullable=False)
+
+    #completion attributes
+    status:Mapped[str] = mapped_column(String, nullable=False, server_default=TicketState.ACTIVE.value)
+    completion_summary:Mapped[str | None] = mapped_column(String, nullable=True)
 
     #check ins -> what the model will get back to user to confirm about 
     check_ins:Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)

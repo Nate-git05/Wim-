@@ -23,3 +23,7 @@ class EmailMessage(BaseModel):
 #Schema for the duplicate message event 
 class DuplicateMessageResponse(BaseModel):
     response:str
+
+#Schema for EmailEngine webhook acknowledgments
+class EmailEngineWebhookResponse(BaseModel):
+    response:str

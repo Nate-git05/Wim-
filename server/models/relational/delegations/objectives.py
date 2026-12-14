@@ -14,6 +14,12 @@ from sqlalchemy.orm import (
 from sqlalchemy.dialects.postgresql import ARRAY
 from datetime import datetime
 from uuid import UUID
+from enum import StrEnum
+
+#states for a delegated objective
+class ObjectiveState(StrEnum):
+    ACTIVE='ACTIVE'
+    COMPLETED='COMPLETED'
 
 """SQL object for the user created objective"""
 class Objective(Base):
@@ -28,6 +34,10 @@ class Objective(Base):
     name:Mapped[str] = mapped_column(String, nullable=False)
     objective:Mapped[str] = mapped_column(String, nullable=False)
     instructions:Mapped[str] = mapped_column(String, nullable=False)
+
+    #completion attributes
+    status:Mapped[str] = mapped_column(String, nullable=False, server_default=ObjectiveState.ACTIVE.value)
+    completion_summary:Mapped[str | None] = mapped_column(String, nullable=True)
 
     #contact attributes 
     user:Mapped[str] = mapped_column(String, nullable=False)

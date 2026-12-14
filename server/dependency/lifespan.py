@@ -125,7 +125,8 @@ async def lifespan(app:FastAPI):
         email_engine_url=EMAIL_ENGINE_URL,
         email_engine_access_token=EMAIL_ENGINE_ACCESS_TOKEN,
         agent_mail_client=app.state.agent_mail_client,
-        intervention_queues=app.state.intervention_queues
+        intervention_queues=app.state.intervention_queues,
+        cache_db=cache_database
     )
     #loading the tool schemas for the Gemini Interactions API
     app.state.agent_tool_schemas = [

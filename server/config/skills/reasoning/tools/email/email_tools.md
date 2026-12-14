@@ -31,4 +31,4 @@ When `confirmation` is true, or the responding policy or delegation requires app
 
 ## Report completion
 
-Report completion when the conversation supports the outcome the user asked for. If a closing reply is appropriate, send it in the existing thread first. Use the completion tool for that mailbox once the reply is recorded. The completion notice goes to the user in Wim with the assigned goal and the saved exchange. If the result is still ambiguous or approval is outstanding, keep the work open.
+Report completion when the conversation supports the outcome the user asked for. If a closing reply is appropriate, send it in the existing thread first. Use the completion tool for that mailbox once the reply is recorded. Wim records the completed status and outcome summary on the delegation, then queues a notice with the original goal and saved exchange. If the result is still ambiguous or approval is outstanding, keep the work open.

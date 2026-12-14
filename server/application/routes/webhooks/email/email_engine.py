@@ -16,6 +16,7 @@ from server.application.services.webhooks.email_engine_utils import (
     retrieve_email_text
 )
 from server.application.schemas.webhooks.enums import EmailEngineWebhookEvents
+from server.application.schemas.webhooks.models import EmailEngineWebhookResponse
 from server.config.database import CacheDatabase, CacheValueType
 from server.dependency.dependencies import (
     get_relational_database,
@@ -41,7 +42,7 @@ import json
 email_engine_router = APIRouter(prefix='/webhook/EmailEngine')
 
 """Route for received webhook events -> EmailEngine"""
-@email_engine_router.post('/received')
+@email_engine_router.post('/received', response_model=EmailEngineWebhookResponse)
 async def email_engine_received(
     payload:Annotated[dict, Depends(validate_email_engine)],
     session_db:Annotated[AsyncSession, Depends(get_relational_database)],
@@ -53,7 +54,7 @@ async def email_engine_received(
     reasoning_agent:Annotated[ReasoningAgent, Depends(retrieve_reasoning_agent)]
 ):
     if payload.get('event') != 'messageNew':
-        return {'response':'EmailEngine event ignored.'}
+        return EmailEngineWebhookResponse(response='EmailEngine event ignored.')
 
     #checking the EmailEngine message data
     message_data = payload.get('data')
@@ -63,9 +64,9 @@ async def email_engine_received(
     #ignoring copies from other folders and messages already seen by the provider
     folder = message_data.get('messageSpecialUse') or payload.get('specialUse')
     if (folder and folder != '\\Inbox') or (not folder and payload.get('path') != 'INBOX'):
-        return {'response':'EmailEngine message is outside the inbox.'}
+        return EmailEngineWebhookResponse(response='EmailEngine message is outside the inbox.')
     if not message_data.get('seemsLikeNew', True):
-        return {'response':'EmailEngine message was already seen.'}
+        return EmailEngineWebhookResponse(response='EmailEngine message was already seen.')
 
     message_id = message_data.get('id')
     if not isinstance(message_id, str) or not message_id.strip():
@@ -116,10 +117,15 @@ async def email_engine_received(
     sender_address = sender.get('address') if isinstance(sender, dict) else None
     if not isinstance(sender_address, str) or not sender_address:
         raise HTTPException(status_code=400, detail='The EmailEngine sender address is required.')
-    address_node = await check_if_address_in_graph(
-        contact_address=sender_address,
-        user_address=user_address
-    )
+    try:
+        address_node = await check_if_address_in_graph(
+            contact_address=sender_address,
+            user_address=user_address
+        )
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(status_code=500, detail='Unable to update the sender in the communication graph.') from error
 
     #checking for a SQL conversation on this connected address
     conversation_thread = None
@@ -135,9 +141,10 @@ async def email_engine_received(
     if not conversation_thread:
         await cache_db.insert_list_item(
             cache_key=email_cache_key(user_email.user_id),
-            value=json.dumps(current_email)
+            value=json.dumps(current_email),
+            value_type=CacheValueType.PENDING_EMAIL
         )
-        return {'response':'EmailEngine message cached for later processing.'}
+        return EmailEngineWebhookResponse(response='EmailEngine message cached for later processing.')
 
     #loading prior messages from the document database
     thread_history = await retrieve_email_thread(
@@ -153,7 +160,7 @@ async def email_engine_received(
     ))
     accepting_policy = accepting_policy_query.scalar_one_or_none()
     if not accepting_policy:
-        return {'response':'No accepting policy is configured for this connected address.'}
+        return EmailEngineWebhookResponse(response='No accepting policy is configured for this connected address.')
 
     #getting the complete body only when the webhook did not supply it
     if not isinstance(current_email['text'], str) or text_data.get('hasMore'):
@@ -186,16 +193,21 @@ async def email_engine_received(
         skills_dict=skills_dict
     )
     conversation_context = triage_result.conversation_context
-    if conversation_context and conversation_context.organization:
-        #checking the sender's organization even when a reply is unnecessary
-        await check_if_org_in_graph(
-            organization_address=sender_address,
-            address_node=address_node,
-            user_address=user_address
-        )
+    try:
+        if conversation_context and conversation_context.organization:
+            #checking the sender's organization even when a reply is unnecessary
+            await check_if_org_in_graph(
+                organization_address=sender_address,
+                address_node=address_node,
+                user_address=user_address
+            )
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(status_code=500, detail='Unable to update the organization in the communication graph.') from error
 
     if not conversation_context or not (conversation_context.response_needed or conversation_context.confirmation):
-        return {'response':'The current email does not require further action.'}
+        return EmailEngineWebhookResponse(response='The current email does not require further action.')
 
     #getting the responding policy -> reasoning agent
     responding_policy_query = await session_db.execute(select(EmailRespondingPolicy).where(
@@ -204,7 +216,7 @@ async def email_engine_received(
     ))
     responding_policy = responding_policy_query.scalar_one_or_none()
     if not responding_policy:
-        return {'response':'No responding policy is configured for this connected address.'}
+        return EmailEngineWebhookResponse(response='No responding policy is configured for this connected address.')
 
     #using the webhook address details for tool execution
     conversation_context = conversation_context.model_copy(update={
@@ -248,10 +260,10 @@ async def email_engine_received(
         agent_message=agent_message,
         tool_arguments=tool_arguments
     )
-    return {'response':'EmailEngine conversation processed.'}
+    return EmailEngineWebhookResponse(response='EmailEngine conversation processed.')
 
 """Route for outbound delivery events -> EmailEngine"""
-@email_engine_router.post('/events')
+@email_engine_router.post('/events', response_model=EmailEngineWebhookResponse)
 async def email_engine_delivery_events(
     payload:Annotated[dict, Depends(validate_email_engine)],
     cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
@@ -259,7 +271,7 @@ async def email_engine_delivery_events(
 ):
     event_type = payload.get('event')
     if event_type not in tuple(EmailEngineWebhookEvents):
-        return {'response':'EmailEngine event ignored.'}
+        return EmailEngineWebhookResponse(response='EmailEngine event ignored.')
 
     #checking the event before recording it under its stable delivery ID
     data = payload.get('data')
@@ -286,4 +298,4 @@ async def email_engine_delivery_events(
         value=json.dumps(delivery_event),
         value_type=CacheValueType.WEBHOOK_EVENT
     )
-    return {'response':'EmailEngine delivery event recorded.'}
+    return EmailEngineWebhookResponse(response='EmailEngine delivery event recorded.')

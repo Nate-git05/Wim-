@@ -7,11 +7,12 @@ from sqlalchemy.ext.asyncio import (
 )
 from server.models.relational.delegations.objectives import Objective
 from server.models.relational.delegations.tickets import Ticket
-from server.config.database import InterventionQueues
+from server.config.database import CacheDatabase, InterventionQueues
 from server.application.agent.tools.definitions.email.intervene_user import (
     retrieve_intervention_user_id,
     queue_intervention,
-    queue_completion
+    queue_completion,
+    complete_delegation
 )
 from server.application.agent.triage_agent import (
     ContextInput,
@@ -39,7 +40,8 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                           email_engine_url:str | None,
                           email_engine_access_token:str,
                           agent_mail_client:AgentMail | None=None, *,
-                          intervention_queues:InterventionQueues):
+                          intervention_queues:InterventionQueues,
+                          cache_db:CacheDatabase):
     #tool wrapper -> sends the reply and stores the thread message
     async def reply_to_email(reply_text:str, *,
                              context:ConversationContext,
@@ -244,6 +246,7 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
 
             intervention_id = await queue_intervention(
                 intervention_queues=intervention_queues,
+                cache_db=cache_db,
                 user_id=owner_id,
                 conversation_thread_id=UUID(conversation['conversation_thread_id']),
                 thread_id=context.thread_id,
@@ -262,27 +265,36 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                                 thread_id:str,
                                 delegation:Ticket | Objective,
                                 provider:str) -> str:
+        user_id = delegation.user_id
         try:
             async with session_factory() as session_db:
                 conversation = json.loads(await retrieve_conversation_object_id(
                     session_db=session_db,
                     thread_id=thread_id,
-                    user_id=delegation.user_id
+                    user_id=user_id
                 ))
+                goal = await complete_delegation(session_db, delegation, summary)
+        except Exception as error:
+            return str(error) or 'Unable to complete the delegation.'
 
+        if goal is None:
+            return json.dumps({'status':'already_completed'})
+
+        try:
             completion_id = await queue_completion(
                 intervention_queues=intervention_queues,
-                user_id=delegation.user_id,
+                cache_db=cache_db,
+                user_id=user_id,
                 conversation_thread_id=UUID(conversation['conversation_thread_id']),
                 thread_id=thread_id,
                 provider=provider,
-                goal=delegation.objective,
-                summary=summary
+                goal=goal,
+                summary=summary.strip()
             )
-        except Exception as error:
-            return str(error) or 'Unable to queue the completion notice.'
+        except Exception:
+            return json.dumps({'status':'completed', 'notification':'failed'})
 
-        return json.dumps({'status':'queued', 'completion_id':completion_id})
+        return json.dumps({'status':'completed', 'notification':'queued', 'completion_id':completion_id})
 
     #tool wrapper -> reports completion for a connected inbox conversation
     async def complete_email(summary:str, *, thread_id:str, delegation:Ticket | Objective) -> str:
