@@ -1,0 +1,25 @@
+services:
+  emailengine:
+    image: postalsys/emailengine:v2
+    environment:
+      EENGINE_REDIS: redis://redis:6379/0
+      EENGINE_SECRET: ${EENGINE_SECRET:?Set EENGINE_SECRET before starting EmailEngine}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - emailengine-redis:/data
+
+volumes:
+  emailengine-redis:

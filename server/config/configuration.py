@@ -3,7 +3,7 @@ import yaml
 import pathlib
 import os
 import re
-from sqlalchemy.orm import DeclarativeBase
+from server.models.relational.base import Base
 from neomodel import config, get_config
 
 """Configuring the path for the YAML files"""
@@ -50,6 +50,11 @@ except Exception as error:
 #resolving environment references without storing credentials in YAML
 missing_variables = []
 for key, value in file_content.items():
+    if key == 'agent_mail_access_token' and all(
+        os.environ.get(variable)
+        for variable in ('WIM_AGENT_MAIL_RECEIVED_WEBHOOK_SECRET', 'WIM_AGENT_MAIL_EVENTS_WEBHOOK_SECRET')
+    ):
+        continue
     reference = re.fullmatch(r'\$\{([A-Z][A-Z0-9_]*)\}', value) if isinstance(value, str) else None
     if reference:
         variable = reference.group(1)
@@ -61,7 +66,7 @@ for key, value in file_content.items():
 if missing_variables:
     raise ValueError(f'Missing Wim environment variables: {", ".join(missing_variables)}')
 
-for key in ('redis_port', 'max_pool_size', 'mongo_port'):
+for key in ('redis_port', 'max_pool_size'):
     if file_content.get(key) is not None:
         file_content[key] = int(file_content[key])
 
@@ -104,9 +109,6 @@ if not all([
 
 """Configuring the server\'s databases"""
 #relational -> Postgres
-class Base(DeclarativeBase):
-    pass
-
 POSTGRES_URI = file_content.get('postgres_uri') #retrieving uri str from file 
 if not POSTGRES_URI:
     raise ValueError('PostgreSQL configuration requires postgres_uri.')
@@ -126,22 +128,21 @@ if not all([NEO4J_URI,
 
 #document -> MongoDB database
 MONGO_DB_URI = file_content.get('mongodb_uri')
-MONGO_PORT = file_content.get('mongo_port')
-if not all([
-    MONGO_PORT,
-    MONGO_DB_URI
-]):
-    raise ValueError('MongoDB configuration requires mongodb_uri and mongo_port.')
+if not MONGO_DB_URI:
+    raise ValueError('MongoDB configuration requires mongodb_uri.')
 
 """Configuring the server\'s API"""
 #AgentMail API
 AGENT_MAIL_API_KEY = file_content.get('agent_mail_api_key')
 AGENT_MAIL_ACCESS_TOKEN = file_content.get('agent_mail_access_token')
+AGENT_MAIL_RECEIVED_WEBHOOK_SECRET = os.environ.get('WIM_AGENT_MAIL_RECEIVED_WEBHOOK_SECRET') or AGENT_MAIL_ACCESS_TOKEN
+AGENT_MAIL_EVENTS_WEBHOOK_SECRET = os.environ.get('WIM_AGENT_MAIL_EVENTS_WEBHOOK_SECRET') or AGENT_MAIL_ACCESS_TOKEN
 if not all([
     AGENT_MAIL_API_KEY,
-    AGENT_MAIL_ACCESS_TOKEN
+    AGENT_MAIL_RECEIVED_WEBHOOK_SECRET,
+    AGENT_MAIL_EVENTS_WEBHOOK_SECRET
 ]):
-    raise ValueError('AgentMail configuration requires agent_mail_api_key and access token.')
+    raise ValueError('AgentMail configuration requires an API key and webhook signing secrets.')
 
 """Configuring the server\'s AI Apis"""
 #OpenAI API -> Context Agent 

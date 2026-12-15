@@ -1,5 +1,5 @@
 #File for the SQL model for accepting policy
-from server.config.configuration import Base
+from server.models.relational.base import Base
 from sqlalchemy import (
     text,
     Uuid, 
@@ -21,7 +21,7 @@ class EmailAcceptingPolicy(Base):
     #unique identifier 
     id:Mapped[UUID] = mapped_column(Uuid(as_uuid=True),
                                     primary_key=True,
-                                    server_default=text('gen_random_uuid'))
+                                    server_default=text('gen_random_uuid()'))
 
     #attributes of policy 
     name:Mapped[str] = mapped_column(String, nullable=False, index=True)

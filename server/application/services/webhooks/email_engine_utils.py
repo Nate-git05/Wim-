@@ -1,7 +1,7 @@
 #Service file for the email engine dependencies/helpers 
 from fastapi.exceptions import HTTPException
 from fastapi.requests import Request
-from fastapi import Depends
+from fastapi import Depends, Header
 from aiohttp import ClientError, ClientSession
 from server.application.agent.tools.definitions.email.initiate_email import save_sent_objective
 from server.models.relational.channels.email.user_email import UserEmail
@@ -9,6 +9,7 @@ from sqlalchemy import select
 from server.application.agent.triage_agent import PendingTicket
 from server.models.document.conversations.conversation_thread import ThreadMessage
 from server.dependency.dependencies import (
+    get_cache_db,
     get_email_engine_private_key
 )
 from typing import Annotated
@@ -52,7 +53,7 @@ async def cache_pending_ticket(cache_db:CacheDatabase,
     #keeping only the email fields needed to display or reply later
     email_details = {
         key:current_email.get(key)
-        for key in ('thread_id', 'message_id', 'sent_at', 'subject', 'text', 'from', 'to')
+        for key in ('thread_id', 'message_id', 'internet_message_id', 'sent_at', 'subject', 'text', 'from', 'to')
     }
     email_details['account_id'] = account_id
     await cache_db.insert(
@@ -190,6 +191,20 @@ async def validate_email_engine(request:Request,
             status_code=400,
             detail=str(error)
         )
+
+
+def delivery_event_cache_key(event_id:str) -> str:
+    return f'emailengine:delivery:{event_id}'
+
+
+async def validate_email_engine_delivery(
+    payload:Annotated[dict, Depends(validate_email_engine)],
+    cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
+    event_id:Annotated[str | None, Header(alias='X-EE-Wh-Event-Id')]=None
+) -> tuple[dict, str | None] | None:
+    if event_id and await cache_db.retrieve(delivery_event_cache_key(event_id)) is not None:
+        return None
+    return payload, event_id
 
 
 #Worker -> consumes the pending objective that matches the outbound event

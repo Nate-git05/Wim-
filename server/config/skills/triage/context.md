@@ -19,7 +19,7 @@ For an existing thread, use the current email and available history to decide wh
 
 ## Pending ticket
 
-For an eligible new email on a connected inbox, return a `pending_ticket` for review. Give it a concise `name` and a factual `summary` the user can review before delegating. Use the organization rules below for `organization` and return an empty string when the sender's organization cannot be established. Return null for `pending_ticket` for activity on the dedicated AgentMail channel, an existing thread, or an email that does not qualify. Wim verifies the thread and delegation state before surfacing a pending ticket.
+For an eligible new email on a connected inbox, return a `pending_ticket` for review. Give it a concise `name` and a factual `summary` the user can review before delegating. Include the sender's explicit requests in `requested_actions`, or an empty list when there are none. Use the organization rules below for `organization` and return an empty string when the sender's organization cannot be established. Return null for `pending_ticket` for activity on the dedicated AgentMail channel, an existing thread, or an email that does not qualify. Wim verifies the thread and delegation state before surfacing a pending ticket.
 
 ## Organization identification
 

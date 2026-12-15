@@ -1,5 +1,5 @@
 #File for the SQL model for verifications 
-from server.config.configuration import Base
+from server.models.relational.base import Base
 from sqlalchemy import (
     text,
     Uuid, 
@@ -28,14 +28,14 @@ class Verifications(Base):
     #unique identifier 
     id:Mapped[UUID] = mapped_column(Uuid(as_uuid=True),
                                     primary_key=True, 
-                                    server_default=text('gen_randon_uuid()'))
+                                    server_default=text('gen_random_uuid()'))
 
     #email attrbutes 
     name:Mapped[str] = mapped_column(String, nullable=False)
     email:Mapped[str] = mapped_column(String, nullable=False)
 
     #verification attributes 
-    code_hash:Mapped[str] = mapped_column(String(length=6), nullable=False)
+    code_hash:Mapped[str] = mapped_column(String(length=64), nullable=False)
     attempts:Mapped[int] = mapped_column(Integer, nullable=False)
     verification_state:Mapped[str] = mapped_column(String, nullable=False)
 

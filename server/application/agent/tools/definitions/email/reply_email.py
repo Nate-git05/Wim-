@@ -14,6 +14,10 @@ from datetime import datetime, timezone
 import json
 
 """Defined tools for the agent to reply to email"""
+#Worker -> scopes a provisional thread identifier to its connected mailbox
+def ticket_email_thread_key(account_id:UUID | str, message_id:str) -> str:
+    return f'ticket-email:{account_id}:{message_id}'
+
 #Worker for the agent to retrieve conversation id 
 async def retrieve_conversation_object_id(session_db:AsyncSession, thread_id:str, user_id:UUID):
     #database query -> find the thread for the delegating user

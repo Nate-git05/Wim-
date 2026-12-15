@@ -1,5 +1,5 @@
 #File for the SQL model for the defined ticket 
-from server.config.configuration import Base
+from server.models.relational.base import Base
 from sqlalchemy import (
     text,
     Uuid,
@@ -55,8 +55,8 @@ class Ticket(Base):
 
     #relationships attributes -> Many to Many relationship
     user_id:Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, unique=False)
-    agent_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('user_address.id'), nullable=True, unique=False)
-    user_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('agent_address.id'), nullable=True, unique=False)
+    agent_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('agent_address.id'), nullable=True, unique=False)
+    user_address_id:Mapped[UUID | None] = mapped_column(ForeignKey('user_address.id'), nullable=True, unique=False)
 
     #audit attribute -> date when ticket is assigned 
     assigned_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

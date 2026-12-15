@@ -28,6 +28,7 @@ class AgentMessage:
     context_message:ConversationContext | None 
     ticket_object:Ticket | None
     objective_payload:dict | None=None
+    ticket_email:dict | None=None
 
 """Configuration for the Reasoning Agent"""
 class ReasoningAgent:
@@ -120,8 +121,11 @@ class ReasoningAgent:
         elif agent_message.message_type == MessageType.TICKET:
             reasoning_agent_str = json.dumps(
                 {
+                    'name':agent_message.ticket_object.name,
+                    'description':agent_message.ticket_object.description,
                     'objective':agent_message.ticket_object.objective,
-                    'instruction':agent_message.ticket_object.instructions,
+                    'instructions':agent_message.ticket_object.instructions,
+                    'original_email':agent_message.ticket_email,
                     'users':{
                         'user':agent_message.ticket_object.user,
                         'other':agent_message.ticket_object.user_contact

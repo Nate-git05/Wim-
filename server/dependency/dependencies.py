@@ -65,6 +65,12 @@ def get_http_client(request:Request):
 def get_agent_mail_access_token(request:Request):
     return request.app.state.agent_mail_access_token
 
+async def get_agent_mail_events_webhook_secret(
+    request:Request,
+    received_secret:Annotated[str, Depends(get_agent_mail_access_token)]
+):
+    return getattr(request.app.state, 'agent_mail_events_webhook_secret', received_secret)
+
 def get_default_domain(request:Request):
     return request.app.state.default_domain
 

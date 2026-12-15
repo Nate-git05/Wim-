@@ -1,5 +1,7 @@
 #File for the helpers used by the page routes
 from fastapi import HTTPException
+from server.application.schemas.pages.tickets.models import TicketContact
+from server.models.graph.channels.emails.email_channel import EmailChannel
 from server.application.services.webhooks.agentmail_utils import (
     check_if_address_in_graph,
     check_if_org_in_graph
@@ -12,6 +14,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import datetime
 from uuid import UUID
 from server.models.relational.users.user import Users
+
+#helper -> reads an address and display name from the original email payload
+def cached_email_contact(value:dict | str | None) -> TicketContact | None:
+    address = value.get('address') if isinstance(value, dict) else value
+    if not isinstance(address, str) or not address.strip():
+        return None
+
+    name = value.get('name') if isinstance(value, dict) else None
+    return TicketContact(
+        address=address.strip(),
+        name=name.strip() if isinstance(name, str) and name.strip() else None
+    )
+
+#helper -> adds the graph name when the email address has a validated owner
+async def retrieve_ticket_contact(value:dict | str | None) -> TicketContact | None:
+    address = value.get('address') if isinstance(value, dict) else value
+    if not isinstance(address, str) or not address.strip():
+        return None
+
+    address = address.strip()
+    channel = await EmailChannel.nodes.get_or_none(email_address=address)
+    if channel and channel.validated:
+        for owner in await channel.user_channel.all():
+            if owner.name:
+                return TicketContact(address=address, name=owner.name)
+    return TicketContact(address=address)
 
 #Domains for personal email providers
 CONSUMER_EMAIL_DOMAINS = {

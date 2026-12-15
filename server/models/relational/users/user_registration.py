@@ -1,5 +1,5 @@
 #File for the SQL model for the user registration
-from server.config.configuration import Base
+from server.models.relational.base import Base
 from sqlalchemy import (
     Uuid, 
     String,

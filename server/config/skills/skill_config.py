@@ -15,10 +15,6 @@ CONTEXT_SKILL_FILE_PATH = TRIAGE_SKILL_FILE_PARENT / CONTEXT_SKILL_FILE
 POLICY_SKILL_FILE = pathlib.Path('triage') / 'policy.md'
 POLICY_SKILL_FILE_PATH = TRIAGE_SKILL_FILE_PARENT / POLICY_SKILL_FILE
 
-#Ticket Agent
-TICKET_SKILL_FILE = pathlib.Path('triage') / 'ticket.md'
-TICKET_SKILL_FILE_PATH = TRIAGE_SKILL_FILE_PARENT / TICKET_SKILL_FILE
-
 """Constructing path to retrieve skills -> Reasoning Agent"""
 #Email tools
 REASONING_SKILL_PARENT_PATH = SKILLS_DIR / 'reasoning'

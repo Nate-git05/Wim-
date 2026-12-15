@@ -1,5 +1,6 @@
 #File for the SQL model for the user's inbox messages
-from server.config.configuration import Base
+from server.application.schemas.pages.home.enums import InboxMessageState
+from server.models.relational.base import Base
 from sqlalchemy import (
     text,
     Uuid,

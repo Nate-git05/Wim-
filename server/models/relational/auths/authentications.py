@@ -1,5 +1,5 @@
 #File for the SQL model for the user authentication
-from server.config.configuration import Base
+from server.models.relational.base import Base
 from sqlalchemy import (
     text,
     Uuid,

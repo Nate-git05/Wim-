@@ -24,7 +24,8 @@ from server.models.graph.organizations.organization import Organization
 from server.dependency.dependencies import (
     get_agentmail_client,
     get_cache_db,
-    get_agent_mail_access_token
+    get_agent_mail_access_token,
+    get_agent_mail_events_webhook_secret
 )
 from datetime import datetime, timezone
 from email.utils import parseaddr
@@ -324,14 +325,14 @@ async def validate_agent_mail_recived_webhook(
 async def validate_agent_mail_events(
         request:Request, 
         cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
-        AGENT_MAIL_ACCESS_TOKEN:Annotated[str, Depends(get_agent_mail_access_token)]
+        webhook_secret:Annotated[str, Depends(get_agent_mail_events_webhook_secret)]
 ) -> MessageRejectedEvent | None:
     try:
         headers = request.headers 
         raw_body = await request.body() #retrieving raw bytes
 
         #verifying webhook signature -> svix 
-        webhook_obj = Webhook(AGENT_MAIL_ACCESS_TOKEN)
+        webhook_obj = Webhook(webhook_secret)
         _ = webhook_obj.verify(
             data=raw_body,
             headers=headers

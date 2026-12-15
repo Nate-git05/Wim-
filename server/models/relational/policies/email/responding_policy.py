@@ -1,5 +1,5 @@
 #File for SQL model for the responding policy
-from server.config.configuration import Base
+from server.models.relational.base import Base
 from sqlalchemy import (
     text,
     Uuid,

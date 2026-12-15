@@ -13,20 +13,19 @@ from server.config.configuration import (
     EMAIL_TEXT_CONFIG,
     EMAIL_HTML_CONFIG, 
     AGENT_MAIL_API_KEY,
-    AGENT_MAIL_ACCESS_TOKEN,
+    AGENT_MAIL_RECEIVED_WEBHOOK_SECRET,
+    AGENT_MAIL_EVENTS_WEBHOOK_SECRET,
     OPENAI_API_KEY, 
     CONTEXT_AGENT_MODEL,
     GOOGLE_GEMINI_API_KEY,
     REASONING_AGENT_MODEL,
     NEO4J_URI,
     MAX_CONNECTIONS_POOL_SIZE, 
-    MONGO_DB_URI, 
-    MONGO_PORT,
+    MONGO_DB_URI,
     EMAIL_ENGINE_PRIVATE_KEY
 )
 from server.config.skills.skill_config import (
     CONTEXT_SKILL_FILE_PATH,
-    TICKET_SKILL_FILE_PATH,
     POLICY_SKILL_FILE_PATH,
     EMAIL_TOOLS_SKILL_FILE_PATH,
     REASONING_CONTEXT_SKILL_FILE_PATH,
@@ -55,14 +54,11 @@ from server.application.agent.tools.schemas.email.completion_schema import (
     COMPLETE_EMAIL_SCHEMA,
     COMPLETE_AGENTMAIL_EMAIL_SCHEMA
 )
-from server.models.document.conversations.conversation_thread import ThreadMessage
-from server.models.document.conversations.conversation_progress import ConversationProgress
-from server.models.document.intervene.intervene import Intervene
+from server.models.document.schema import initialize_document_models
 from neomodel.config import get_config
 from aiohttp import ClientSession
 from agents import set_default_openai_key
 from pymongo import AsyncMongoClient
-import beanie
 
 """Configuring the lifespan """
 @asynccontextmanager
@@ -87,24 +83,20 @@ async def lifespan(app:FastAPI):
     config.max_connection_pool_size = MAX_CONNECTIONS_POOL_SIZE
 
     #document database -> MongoDB
+    mongo_client = AsyncMongoClient(MONGO_DB_URI, uuidRepresentation='standard')
     try:
-        mongo_client = AsyncMongoClient(
-            host=MONGO_DB_URI,
-            port=MONGO_PORT
-        )
-        await beanie.init_beanie(
-            database=mongo_client.get_default_database(default='wim'),
-            document_models=[ThreadMessage, ConversationProgress, Intervene]
-        )
+        await initialize_document_models(mongo_client.get_default_database(default='wim'))
     except Exception:
-        raise Exception('Unable initialize MongoDB database connection')
+        await mongo_client.close()
+        raise
     
     """Server\'s private attributes"""
     app.state.private_key = PRIVATE_KEY
     app.state.email_engine_id = EMAIL_ENGINE_ID
     app.state.email_engine_token = EMAIL_ENGINE_ACCESS_TOKEN
     app.state.email_engine_url = EMAIL_ENGINE_URL
-    app.state.agent_mail_access_token = AGENT_MAIL_ACCESS_TOKEN
+    app.state.agent_mail_access_token = AGENT_MAIL_RECEIVED_WEBHOOK_SECRET
+    app.state.agent_mail_events_webhook_secret = AGENT_MAIL_EVENTS_WEBHOOK_SECRET
     app.state.default_domain = DOMAIN_NAME
     app.state.email_engine_private_key = EMAIL_ENGINE_PRIVATE_KEY
 
@@ -155,7 +147,6 @@ async def lifespan(app:FastAPI):
     #list of the skill paths
     agent_skill_paths = [
         CONTEXT_SKILL_FILE_PATH,
-        TICKET_SKILL_FILE_PATH,
         POLICY_SKILL_FILE_PATH
     ]
 

@@ -1,11 +1,13 @@
 #File for configuring the application tools in memory 
 from aiohttp import ClientSession
 from agentmail import AgentMail
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker
 )
 from server.models.relational.delegations.objectives import Objective
+from server.models.relational.conversations.conversation_thread import ConversationThread
 from server.models.relational.delegations.tickets import Ticket
 from server.application.agent.tools.definitions.progress_update import save_conversation_progress
 from server.config.database import CacheDatabase, CacheValueType, InterventionQueues
@@ -25,6 +27,7 @@ from server.application.agent.tools.definitions.email.initiate_email import (
     save_sent_objective
 )
 from server.application.agent.tools.definitions.email.reply_email import (
+    ticket_email_thread_key,
     retrieve_conversation_object_id,
     send_agentmail_reply,
     send_reply_email,
@@ -97,6 +100,20 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
         except Exception as error:
             return str(error) or 'Unable to process the email reply.'
 
+        delivery = {'status':'queued', 'queue_id':response.get('queueId') if isinstance(response, dict) else None}
+        outbound_id = response.get('messageId') if isinstance(response, dict) else None
+        if context.thread_id.startswith('ticket-email:') and isinstance(outbound_id, str) and outbound_id:
+            try:
+                async with session_factory() as session_db, session_db.begin():
+                    await session_db.execute(update(ConversationThread).where(
+                        ConversationThread.id == UUID(conversation['conversation_thread_id']),
+                        ConversationThread.user_id == user_id,
+                        ConversationThread.thread_id == context.thread_id
+                    ).values(thread_id=ticket_email_thread_key(email_engine_account_id, outbound_id)))
+            except Exception:
+                logger.exception('Unable to update the provisional thread after the reply was queued.')
+                delivery['thread_error'] = 'The reply was queued, but its thread reference could not be updated.'
+
         try:
             #storing the incoming message and the reply
             await create_thread_document(
@@ -108,9 +125,8 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             detail = str(error) or 'Unable to save the thread message.'
             return f'EmailEngine queued the reply. Do not send it again. Saving it to the thread failed: {detail}'
 
-        queue_id = response.get('queueId') if isinstance(response, dict) else None
         return await finish_tool(
-            {'status':'queued', 'queue_id':queue_id},
+            delivery,
             conversation['conversation_thread_id'],
             progress_summary,
             progress_name

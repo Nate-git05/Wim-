@@ -1,9 +1,10 @@
 #File for the webhook for email engine API
 from fastapi.routing import APIRouter
 from fastapi.exceptions import HTTPException
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request
 from aiohttp import ClientSession
 from server.application.agent.reasoning_agent import AgentMessage, MessageType, ReasoningAgent
+from server.application.agent.tools.definitions.email.reply_email import ticket_email_thread_key
 from server.application.agent.triage_agent import AgentType, ContextInput, TriageAgent
 from server.application.services.webhooks.agentmail_utils import (
     check_if_address_in_graph,
@@ -11,7 +12,8 @@ from server.application.services.webhooks.agentmail_utils import (
     check_if_org_in_graph
 )
 from server.application.services.webhooks.email_engine_utils import (
-    validate_email_engine,
+    validate_email_engine_delivery,
+    delivery_event_cache_key,
     cache_pending_ticket,
     finalize_objective_email,
     retrieve_email_thread,
@@ -36,7 +38,7 @@ from server.models.relational.delegations.tickets import Ticket
 from server.models.relational.agent.agent_address import AgentAddress, AddressState
 from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
 from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Annotated
 from uuid import UUID
@@ -47,8 +49,8 @@ email_engine_router = APIRouter(prefix='/webhook/EmailEngine')
 
 """Route for received webhook events -> EmailEngine"""
 @email_engine_router.post('/received', response_model=EmailEngineWebhookResponse)
-async def email_engine_received(
-    payload:Annotated[dict, Depends(validate_email_engine)],
+async def email_engine_received_webhook(
+    delivery:Annotated[tuple[dict, str | None] | None, Depends(validate_email_engine_delivery)],
     session_db:Annotated[AsyncSession, Depends(get_relational_database)],
     cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
     http_client:Annotated[ClientSession, Depends(get_http_client)],
@@ -56,6 +58,36 @@ async def email_engine_received(
     skills_dict:Annotated[dict, Depends(get_agent_skills)],
     triage_agent:Annotated[TriageAgent, Depends(get_triage_agent)],
     reasoning_agent:Annotated[ReasoningAgent, Depends(retrieve_reasoning_agent)]
+):
+    if delivery is None:
+        return EmailEngineWebhookResponse(response='EmailEngine received event already recorded.')
+
+    payload, event_id = delivery
+    if payload.get('event') == 'messageNew' and not event_id:
+        raise HTTPException(status_code=400, detail='The EmailEngine event ID is required.')
+
+    response = await email_engine_received(
+        payload, session_db, cache_db, http_client, email_engine_info,
+        skills_dict, triage_agent, reasoning_agent
+    )
+    if event_id and payload.get('event') == 'messageNew':
+        await cache_db.insert(
+            key=delivery_event_cache_key(event_id),
+            value=json.dumps({'event_id':event_id, 'payload':payload}),
+            value_type=CacheValueType.WEBHOOK_EVENT
+        )
+    return response
+
+
+async def email_engine_received(
+    payload:dict,
+    session_db:AsyncSession,
+    cache_db:CacheDatabase,
+    http_client:ClientSession,
+    email_engine_info:dict,
+    skills_dict:dict,
+    triage_agent:TriageAgent,
+    reasoning_agent:ReasoningAgent
 ):
     if payload.get('event') != 'messageNew':
         return EmailEngineWebhookResponse(response='EmailEngine event ignored.')
@@ -108,6 +140,7 @@ async def email_engine_received(
     current_email = {
         'thread_id':thread_id,
         'message_id':message_id,
+        'internet_message_id':message_data.get('messageId'),
         'sent_at':message_data.get('date'),
         'subject':message_data.get('subject'),
         'text_id':text_data.get('id'),
@@ -146,14 +179,19 @@ async def email_engine_received(
         ))
         conversation_thread = thread_query.scalar_one_or_none()
 
-    #matching the first reply to an outbound objective before EmailEngine's thread ID is known
+    #matching replies before EmailEngine supplies a provider thread ID
     reply_to_message_id = message_data.get('inReplyTo')
     if not conversation_thread and isinstance(reply_to_message_id, str) and reply_to_message_id:
         thread_query = await session_db.execute(select(ConversationThread).where(
-            ConversationThread.thread_id == reply_to_message_id,
             ConversationThread.user_id == user_email.user_id,
             ConversationThread.user_address_id == user_email.id,
-            ConversationThread.objective_id.is_not(None)
+            or_(
+                and_(ConversationThread.thread_id == reply_to_message_id, ConversationThread.objective_id.is_not(None)),
+                and_(
+                    ConversationThread.thread_id == ticket_email_thread_key(user_email.id, reply_to_message_id),
+                    ConversationThread.ticket_id.is_not(None)
+                )
+            )
         ))
         conversation_thread = thread_query.scalar_one_or_none()
         if conversation_thread and thread_id:
@@ -167,6 +205,7 @@ async def email_engine_received(
     #loading prior messages from the document database
     thread_history = []
     if conversation_thread:
+        thread_id = conversation_thread.thread_id
         thread_history = await retrieve_email_thread(
             conversation_thread_id=conversation_thread.id,
             thread_id=conversation_thread.thread_id
@@ -307,10 +346,13 @@ async def email_engine_received(
 @email_engine_router.post('/events', response_model=EmailEngineWebhookResponse)
 async def email_engine_delivery_events(
     request:Request,
-    payload:Annotated[dict, Depends(validate_email_engine)],
-    cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
-    event_id:Annotated[str | None, Header(alias='X-EE-Wh-Event-Id')]=None
+    delivery:Annotated[tuple[dict, str | None] | None, Depends(validate_email_engine_delivery)],
+    cache_db:Annotated[CacheDatabase, Depends(get_cache_db)]
 ):
+    if delivery is None:
+        return EmailEngineWebhookResponse(response='EmailEngine delivery event already recorded.')
+
+    payload, event_id = delivery
     event_type = payload.get('event')
     if event_type not in tuple(EmailEngineWebhookEvents):
         return EmailEngineWebhookResponse(response='EmailEngine event ignored.')
@@ -337,6 +379,7 @@ async def email_engine_delivery_events(
         'date':payload.get('date'),
         'queue_id':data.get('queueId'),
         'message_id':data.get('messageId'),
+        'payload':payload,
         'error':data.get('error'),
         'recipient':data.get('recipient'),
         'response':data.get('response') or data.get('smtpResponse')
@@ -345,7 +388,7 @@ async def email_engine_delivery_events(
         delivery_event['original_message_id'] = data.get('originalMessageId')
 
     await cache_db.insert(
-        key=f'emailengine:delivery:{event_id}',
+        key=delivery_event_cache_key(event_id),
         value=json.dumps(delivery_event),
         value_type=CacheValueType.WEBHOOK_EVENT
     )
