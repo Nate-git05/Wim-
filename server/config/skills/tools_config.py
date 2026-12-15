@@ -180,6 +180,9 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 return 'The pending objective was not found.'
 
             objective = json.loads(cached)
+            if objective['channel'] != 'email_engine':
+                return 'This objective uses AgentMail. Use the AgentMail send tool.'
+
             account_id = objective['address_id']
             message_id = f"<{uuid4()}@{objective['sender'].rsplit('@', 1)[1]}>"
             pending = json.dumps({
@@ -219,6 +222,9 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 return 'The pending objective or AgentMail client was not found.'
 
             objective = json.loads(cached)
+            if objective['channel'] != 'agentmail':
+                return 'This objective uses a connected inbox. Use the EmailEngine send tool.'
+
             response = await send_initial_email(
                 agent_mail_client=agent_mail_client,
                 inbox_id=objective['sender'],

@@ -77,6 +77,7 @@ async def create_objective(objective_request:CreateObjectiveRequest,
             'user_id':str(user.id),
             'agent_address_id':str(thread_agent_address.id),
             'address_id':str(address_id),
+            'channel':'agentmail' if agent_address else 'email_engine',
             'sender':sending_address,
             'recipients':list(dict.fromkeys(objective_request.contacts_emails_to)),
             'name':objective_request.name,
@@ -106,16 +107,11 @@ async def create_objective(objective_request:CreateObjectiveRequest,
         ticket_object=None,
         objective_payload=objective_payload
     )
-    if agent_address is not None:
-        tool_name = 'initiate_agentmail_email'
-    else:
-        tool_name = 'initiate_email'
-
     try:
         await reasoning_agent.run_agent(
             delegation=objective_payload['instructions'],
             agent_message=agent_message,
-            tool_arguments={tool_name:{'payload_key':payload_key}}
+            objective_payload_key=payload_key
         )
     except Exception:
         return f'Objective {payload["id"]} was staged, but the Reasoning Agent did not finish.'

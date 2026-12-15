@@ -95,7 +95,8 @@ class ReasoningAgent:
     async def run_agent(self,
                         delegation:str | None, #delegation for the ticket
                         agent_message:AgentMessage, *,
-                        tool_arguments:dict[str, dict] | None=None):
+                        tool_arguments:dict[str, dict] | None=None,
+                        objective_payload_key:str | None=None):
         #retrieving the instruction for the delegated task and the email tool guide
         task_instruction = self.retrieve_agent_instruction(agent_message.message_type.value)
         email_tools_skill = self.retrieve_agent_instruction('email_tools')
@@ -142,13 +143,13 @@ class ReasoningAgent:
             check_ins=agent_message.ticket_object.check_ins if agent_message.message_type == MessageType.TICKET else None
         )
 
-        #exposing only the tools with server-side arguments for this run
-        tool_arguments = tool_arguments or {}
-        tool_schemas = {
-            schema['name']:schema
-            for schema in self.tool_schemas
-            if schema['name'] in tool_arguments
-        }
+        #providing server-side arguments after the model chooses a tool
+        tool_arguments = dict(tool_arguments or {})
+        if agent_message.message_type == MessageType.OBJECTIVE and objective_payload_key:
+            tool_arguments['initiate_email'] = {'payload_key':objective_payload_key}
+            tool_arguments['initiate_agentmail_email'] = {'payload_key':objective_payload_key}
+
+        tool_schemas = {schema['name']:schema for schema in self.tool_schemas}
 
         #running the Gemini requests off the event loop and awaiting the async workers
         response = await asyncio.to_thread(
@@ -168,7 +169,7 @@ class ReasoningAgent:
                 name = tool_called.name
                 tool = self.tool_map.get(name)
                 schema = tool_schemas.get(name)
-                if not tool or not schema:
+                if not tool or not schema or name not in tool_arguments:
                     output = 'This tool is unavailable for the current conversation.'
                 else:
                     try:

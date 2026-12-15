@@ -3,7 +3,6 @@ from typing import Annotated
 from agentmail import (
     AgentMail,
     MessageReceivedEvent,
-    MessageDeliveredEvent,
     MessageRejectedEvent,
 )
 from fastapi import Depends, HTTPException, Request
@@ -321,12 +320,12 @@ async def validate_agent_mail_recived_webhook(
             detail='Unable to check whether this webhook was processed.',
         )
 
-#Dependency -> validates delivered/rejected events 
+#Dependency -> validates rejection events
 async def validate_agent_mail_events(
         request:Request, 
         cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
         AGENT_MAIL_ACCESS_TOKEN:Annotated[str, Depends(get_agent_mail_access_token)]
-) -> MessageDeliveredEvent | MessageRejectedEvent | None:
+) -> MessageRejectedEvent | None:
     try:
         headers = request.headers 
         raw_body = await request.body() #retrieving raw bytes
@@ -349,22 +348,8 @@ async def validate_agent_mail_events(
             raise ValueError('The webhook payload must include an event_type.')
 
         event_type = event_type_str
-        if event_type == WebhookEvents.DELIVERED:
-            delivered_message = MessageDeliveredEvent(**json_data) #unpacks payload
-
-            #check if event was already sent 
-            cache_key = cache_key_events(
-                event_type=delivered_message.event_type,
-                event_id=delivered_message.event_id
-            )
-            if await cache_db.retrieve(
-                cache_key=cache_key
-            ):
-                return None #event was already sent 
-            return delivered_message
-        
         #if message sent was rejected -> return message 
-        elif event_type == WebhookEvents.REJECTED:
+        if event_type == WebhookEvents.REJECTED:
             rejected_message = MessageRejectedEvent(**json_data) #unpack payload
 
             #check if event was already sent 

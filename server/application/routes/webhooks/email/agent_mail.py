@@ -54,7 +54,6 @@ from typing import Annotated
 from agentmail import (
     AgentMail,
     MessageReceivedEvent,
-    MessageDeliveredEvent,
     MessageRejectedEvent
 )
 import json
@@ -276,10 +275,10 @@ async def agent_mail_recieved(
             detail='Unable to process the incoming AgentMail message.'
         )
 
-"""Route for the rejected/delivered webhook event"""
+"""Route for the rejected webhook event"""
 @agentmail_webhook_router.post('/events')
 async def agentmail_webhook_events(
-    message_response:Annotated[MessageDeliveredEvent | MessageRejectedEvent | None, Depends(validate_agent_mail_events)],
+    message_response:Annotated[MessageRejectedEvent | None, Depends(validate_agent_mail_events)],
     cache_db:Annotated[CacheDatabase, Depends(get_cache_db)]
 ):
     #check if the message was already sent 
@@ -289,23 +288,7 @@ async def agentmail_webhook_events(
         )
 
     #check instance of object
-    if isinstance(message_response, MessageDeliveredEvent):
-        cache_key = cache_key_events(
-            event_type=WebhookEvents.DELIVERED,
-            event_id=message_response.event_id
-        )
-        await cache_db.insert(
-            key=cache_key,
-            value=json.dumps(
-                {
-                    'message_id':message_response.delivery.message_id,
-                    'message_recipients':message_response.delivery.recipients
-                }
-            ),
-            value_type=CacheValueType.WEBHOOK_EVENT
-        )
-        return DuplicateMessageResponse(response='AgentMail delivery recorded.')
-    elif isinstance(message_response, MessageRejectedEvent):
+    if isinstance(message_response, MessageRejectedEvent):
         cache_key = cache_key_events(
             event_type=WebhookEvents.REJECTED,
             event_id=message_response.event_id
