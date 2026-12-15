@@ -1,4 +1,6 @@
 #File for the Gemini tool schema for requesting user confirmation
+from .progress_schema import PROGRESS_SUMMARY_PARAMETER
+
 """Tool declaration -> queue a question for the user in Wim"""
 INTERVENE_EMAIL_SCHEMA = {
     'type':'function',
@@ -7,6 +9,7 @@ INTERVENE_EMAIL_SCHEMA = {
     'parameters':{
         'type':'object',
         'properties':{
+            'progress_summary':PROGRESS_SUMMARY_PARAMETER,
             'summary':{
                 'type':'string',
                 'description':'A brief summary of the email conversation so far.'

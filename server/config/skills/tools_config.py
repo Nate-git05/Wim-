@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from server.models.relational.delegations.objectives import Objective
 from server.models.relational.delegations.tickets import Ticket
+from server.application.agent.tools.definitions.progress_update import save_conversation_progress
 from server.config.database import CacheDatabase, InterventionQueues
 from server.application.agent.tools.definitions.email.intervene_user import (
     retrieve_intervention_user_id,
@@ -32,6 +33,9 @@ from server.application.agent.tools.definitions.email.reply_email import (
 )
 from uuid import UUID
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 """Function factory for the defined helpers"""
 #factory -> binds shared application resources to the agent tools
@@ -42,13 +46,30 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                           agent_mail_client:AgentMail | None=None, *,
                           intervention_queues:InterventionQueues,
                           cache_db:CacheDatabase):
+    #saving optional progress without losing the tool's action result
+    async def finish_tool(result:dict[str, str | None],
+                          conversation_thread_id:UUID | str,
+                          progress_summary:str | None) -> str:
+        if isinstance(progress_summary, str) and progress_summary.strip():
+            try:
+                await save_conversation_progress(
+                    conversation_thread_id=UUID(str(conversation_thread_id)),
+                    progress_summary=progress_summary
+                )
+            except Exception:
+                logger.exception('Unable to save progress for conversation %s', conversation_thread_id)
+                result['progress_error'] = 'The action succeeded, but the progress update could not be saved.'
+
+        return json.dumps(result)
+
     #tool wrapper -> sends the reply and stores the thread message
     async def reply_to_email(reply_text:str, *,
                              context:ConversationContext,
                              source:ContextInput,
                              user_id:UUID,
                              message_id:str,
-                             email_engine_account_id:str) -> str:
+                             email_engine_account_id:str,
+                             progress_summary:str | None=None) -> str:
         try:
             if not context.thread_id:
                 return 'A conversation thread ID is required to reply.'
@@ -86,7 +107,11 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             return f'EmailEngine queued the reply. Do not send it again. Saving it to the thread failed: {detail}'
 
         queue_id = response.get('queueId') if isinstance(response, dict) else None
-        return json.dumps({'status':'queued', 'queue_id':queue_id})
+        return await finish_tool(
+            {'status':'queued', 'queue_id':queue_id},
+            conversation['conversation_thread_id'],
+            progress_summary
+        )
 
     #tool wrapper -> replies from the agent's AgentMail inbox
     async def reply_to_agentmail_email(reply_text:str, *,
@@ -94,7 +119,8 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                              source:ContextInput,
                              user_id:UUID,
                              message_id:str,
-                             agent_mail_inbox_id:str) -> str:
+                             agent_mail_inbox_id:str,
+                             progress_summary:str | None=None) -> str:
         try:
             if not context.thread_id:
                 return 'A conversation thread ID is required to reply.'
@@ -129,18 +155,19 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             detail = str(error) or 'Unable to save the thread message.'
             return f'AgentMail sent the reply. Do not send it again. Saving it to the thread failed: {detail}'
 
-        return json.dumps({
+        return await finish_tool({
             'status':'sent',
             'message_id':response.message_id,
             'thread_id':response.thread_id
-        })
+        }, conversation['conversation_thread_id'], progress_summary)
 
     #saving the first message and linking the conversation to the existing channels
     async def save_initial_conversation(objective:Objective,
                                         conversation_thread_id:UUID,
                                         subject:str,
                                         email_text:str,
-                                        delivery_result:dict[str, str | None]) -> str:
+                                        delivery_result:dict[str, str | None],
+                                        progress_summary:str | None) -> str:
         try:
             message_id = delivery_result.get('message_id')
             if not message_id:
@@ -164,14 +191,18 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             delivery_result['error'] = f'The email was {delivery_result["status"]}. Do not send it again. Saving the conversation failed: {detail}'
 
         delivery_result['conversation_thread_id'] = str(conversation_thread_id)
-        return json.dumps(delivery_result)
+        if 'error' in delivery_result:
+            return json.dumps(delivery_result)
+
+        return await finish_tool(delivery_result, conversation_thread_id, progress_summary)
 
     #tool wrapper -> starts a conversation from the user's connected inbox
     async def initiate_email(subject:str,
                              email_text:str, *,
                              objective:Objective,
                              conversation_thread_id:UUID,
-                             email_engine_account_id:str) -> str:
+                             email_engine_account_id:str,
+                             progress_summary:str | None=None) -> str:
         try:
             if not email_engine_url or not email_engine_account_id:
                 return 'An EmailEngine URL and account ID are required to initiate an email.'
@@ -192,14 +223,15 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             'status':'queued',
             'message_id':response.get('messageId') if isinstance(response, dict) else None,
             'queue_id':response.get('queueId') if isinstance(response, dict) else None
-        })
+        }, progress_summary)
 
     #tool wrapper -> starts a conversation from the agent's AgentMail inbox
     async def initiate_agentmail_email(subject:str,
                                        email_text:str, *,
                                        objective:Objective,
                                        conversation_thread_id:UUID,
-                                       agent_mail_inbox_id:str) -> str:
+                                       agent_mail_inbox_id:str,
+                                       progress_summary:str | None=None) -> str:
         try:
             if agent_mail_client is None or not agent_mail_inbox_id:
                 return 'An AgentMail client and inbox ID are required to initiate an email.'
@@ -218,7 +250,7 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             'status':'sent',
             'message_id':response.message_id,
             'thread_id':response.thread_id
-        })
+        }, progress_summary)
 
     #tool wrapper -> requests confirmation for the current conversation
     async def intervene_email(summary:str,
@@ -226,7 +258,8 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                               context:ConversationContext,
                               user_id:UUID,
                               user_address:str,
-                              agent_address:str) -> str:
+                              agent_address:str,
+                              progress_summary:str | None=None) -> str:
         try:
             if not context.thread_id:
                 return 'A conversation thread ID is required to request confirmation.'
@@ -258,13 +291,18 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
         except Exception as error:
             return str(error) or 'Unable to queue the intervention.'
 
-        return json.dumps({'status':'queued', 'intervention_id':intervention_id})
+        return await finish_tool(
+            {'status':'queued', 'intervention_id':intervention_id},
+            conversation['conversation_thread_id'],
+            progress_summary
+        )
 
     #queuing a completion notice for an existing delegation
     async def report_completion(summary:str,
                                 thread_id:str,
                                 delegation:Ticket | Objective,
-                                provider:str) -> str:
+                                provider:str,
+                                progress_summary:str | None) -> str:
         user_id = delegation.user_id
         try:
             async with session_factory() as session_db:
@@ -292,17 +330,27 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 summary=summary.strip()
             )
         except Exception:
-            return json.dumps({'status':'completed', 'notification':'failed'})
+            return await finish_tool(
+                {'status':'completed', 'notification':'failed'},
+                conversation['conversation_thread_id'],
+                progress_summary
+            )
 
-        return json.dumps({'status':'completed', 'notification':'queued', 'completion_id':completion_id})
+        return await finish_tool(
+            {'status':'completed', 'notification':'queued', 'completion_id':completion_id},
+            conversation['conversation_thread_id'],
+            progress_summary
+        )
 
     #tool wrapper -> reports completion for a connected inbox conversation
-    async def complete_email(summary:str, *, thread_id:str, delegation:Ticket | Objective) -> str:
-        return await report_completion(summary, thread_id, delegation, 'email_engine')
+    async def complete_email(summary:str, *, thread_id:str, delegation:Ticket | Objective,
+                             progress_summary:str | None=None) -> str:
+        return await report_completion(summary, thread_id, delegation, 'email_engine', progress_summary)
 
     #tool wrapper -> reports completion for an AgentMail conversation
-    async def complete_agentmail_email(summary:str, *, thread_id:str, delegation:Ticket | Objective) -> str:
-        return await report_completion(summary, thread_id, delegation, 'agentmail')
+    async def complete_agentmail_email(summary:str, *, thread_id:str, delegation:Ticket | Objective,
+                                       progress_summary:str | None=None) -> str:
+        return await report_completion(summary, thread_id, delegation, 'agentmail', progress_summary)
 
     #registering the email tools by name
     return {

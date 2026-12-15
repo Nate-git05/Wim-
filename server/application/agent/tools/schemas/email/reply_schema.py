@@ -1,4 +1,6 @@
 #File for the Gemini tool schemas for replying to email
+from .progress_schema import PROGRESS_SUMMARY_PARAMETER
+
 """Tool declarations -> reply to an existing email thread"""
 REPLY_TO_EMAIL_SCHEMA = {
     'type':'function',
@@ -7,6 +9,7 @@ REPLY_TO_EMAIL_SCHEMA = {
     'parameters':{
         'type':'object',
         'properties':{
+            'progress_summary':PROGRESS_SUMMARY_PARAMETER,
             'reply_text':{
                 'type':'string',
                 'description':'The plain-text body of the reply.'
@@ -23,6 +26,7 @@ REPLY_TO_AGENTMAIL_EMAIL_SCHEMA = {
     'parameters':{
         'type':'object',
         'properties':{
+            'progress_summary':PROGRESS_SUMMARY_PARAMETER,
             'reply_text':{
                 'type':'string',
                 'description':'The plain-text body of the reply.'

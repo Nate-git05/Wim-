@@ -182,18 +182,21 @@ class ReasoningAgent:
                 if not tool or not schema:
                     output = 'This tool is unavailable for the current conversation.'
                 else:
-                    #using only the schema fields supplied by the model
-                    args = tool_called.arguments
-                    if isinstance(args, str):
-                        args = json.loads(args)
-                    parameters = schema['parameters']
-                    if not isinstance(args, dict) or not all(
-                        isinstance(args.get(key), str) for key in parameters['required']
-                    ):
-                        output = 'The tool call is missing required text arguments.'
-                    else:
-                        model_args = {key:args[key] for key in parameters['properties'] if key in args}
-                        output = await tool(**model_args, **tool_arguments[name])
+                    try:
+                        #using only the schema fields supplied by the model
+                        args = tool_called.arguments
+                        if isinstance(args, str):
+                            args = json.loads(args)
+                        parameters = schema['parameters']
+                        if not isinstance(args, dict) or not all(
+                            isinstance(args.get(key), str) for key in parameters['required']
+                        ):
+                            output = 'The tool call is missing required text arguments.'
+                        else:
+                            model_args = {key:args[key] for key in parameters['properties'] if key in args}
+                            output = await tool(**model_args, **tool_arguments[name])
+                    except Exception:
+                        output = 'The tool encountered an unexpected error. Check the action status before retrying.'
 
                 results.append({
                     'type':'function_result',

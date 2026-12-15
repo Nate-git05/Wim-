@@ -18,6 +18,8 @@ For a delegated inbound conversation, reply in the existing thread. For an outbo
 
 Each tool handles the steps for its action in one call. Supply the content described in the tool schema. Wim supplies the account, recipient, and conversation details from the delegated task.
 
+When an action would meaningfully move the conversation forward, include a short `progress_summary` in the same tool call. Describe the change and what remains. Omit it for routine exchanges with no progress. Wim records the update after the tool succeeds. Describe a queued email as queued.
+
 ## Wait for confirmation
 
 When `confirmation` is true, or the responding policy or delegation requires approval, use `intervene_email` before taking the action that requires approval. Explain what is pending and ask a question the user can answer directly. A queued intervention means the question is waiting for the user in Wim. Pause the affected work until their answer is available.

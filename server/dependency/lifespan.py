@@ -56,6 +56,7 @@ from server.application.agent.tools.schemas.email.completion_schema import (
     COMPLETE_AGENTMAIL_EMAIL_SCHEMA
 )
 from server.models.document.conversations.conversation_thread import ThreadMessage
+from server.models.document.conversations.conversation_progress import ConversationProgress
 from server.models.document.intervene.intervene import Intervene
 from neomodel.config import get_config
 from aiohttp import ClientSession
@@ -93,7 +94,7 @@ async def lifespan(app:FastAPI):
         )
         await beanie.init_beanie(
             database=mongo_client.get_default_database(default='wim'),
-            document_models=[ThreadMessage, Intervene]
+            document_models=[ThreadMessage, ConversationProgress, Intervene]
         )
     except Exception:
         raise Exception('Unable initialize MongoDB database connection')

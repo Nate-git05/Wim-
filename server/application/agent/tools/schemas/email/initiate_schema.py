@@ -1,4 +1,6 @@
 #File for the Gemini tool schemas for starting an email
+from .progress_schema import PROGRESS_SUMMARY_PARAMETER
+
 """Tool declarations -> start a new thread for the delegated objective"""
 INITIATE_EMAIL_SCHEMA = {
     'type':'function',
@@ -7,6 +9,7 @@ INITIATE_EMAIL_SCHEMA = {
     'parameters':{
         'type':'object',
         'properties':{
+            'progress_summary':PROGRESS_SUMMARY_PARAMETER,
             'subject':{
                 'type':'string',
                 'description':'The subject of the new email.'
@@ -27,6 +30,7 @@ INITIATE_AGENTMAIL_EMAIL_SCHEMA = {
     'parameters':{
         'type':'object',
         'properties':{
+            'progress_summary':PROGRESS_SUMMARY_PARAMETER,
             'subject':{
                 'type':'string',
                 'description':'The subject of the new email.'
