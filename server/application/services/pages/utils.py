@@ -4,9 +4,15 @@ from server.models.relational.conversations.conversation_thread import Conversat
 from server.models.relational.delegations.objectives import Objective
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime
+
+#helper -> formats the date shown on a page
+def format_page_date(value:datetime) -> str:
+    return f'{value:%b} {value.day}, {value:%A}'
 
 """Helper -> retrieves the latest progress for an objective"""
-async def retrieve_objective_progress(objective:Objective, session_db:AsyncSession) -> str | None:
+async def retrieve_objective_progress(objective:Objective,
+                                      session_db:AsyncSession) -> ConversationProgress | None:
     #getting the conversation thread assigned to the objective
     thread_query = await session_db.execute(select(ConversationThread).where(
         ConversationThread.objective_id == objective.id,
@@ -17,5 +23,4 @@ async def retrieve_objective_progress(objective:Objective, session_db:AsyncSessi
         return None
 
     #getting the most recent progress update for the thread
-    latest_progress = await ConversationProgress.retrieve_latest(conversation_thread.id)
-    return latest_progress.progress if latest_progress else None
+    return await ConversationProgress.retrieve_latest(conversation_thread.id)

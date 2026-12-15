@@ -15,6 +15,7 @@ class ConversationProgress(Document):
     conversation_thread_id:UUID
 
     #progress attributes
+    name:str = 'Progress update'
     progress:str
 
     #audit attributes

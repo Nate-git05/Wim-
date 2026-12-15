@@ -4,18 +4,29 @@ from fastapi.exceptions import HTTPException
 from fastapi import Depends, Query
 from server.dependency.dependencies import get_relational_database
 from server.application.services.auths.utils import authenticate_user_session
-from server.application.services.pages.utils import retrieve_objective_progress
+from server.application.services.pages.utils import (
+    retrieve_objective_progress,
+    format_page_date
+)
 from server.application.schemas.pages.objectives.models import (
     OngoingObjectives,
     UserObjectives,
-    ObjectivesPageInfo
+    ObjectivesPageInfo,
+    ObjectivePageInfo,
+    ObjectiveProgress
 )
+from server.models.document.conversations.conversation_progress import ConversationProgress
+from server.models.graph.conversations.conversation import Conversations
+from server.models.relational.agent.agent_address import AgentAddress
+from server.models.relational.channels.email.user_email import UserEmail
+from server.models.relational.conversations.conversation_thread import ConversationThread
 from server.models.relational.users.user import Users
 from server.models.relational.delegations.objectives import Objective, ObjectiveState
 from sqlalchemy import select, asc, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Annotated
 from datetime import datetime, timezone
+from uuid import UUID
 
 """global router for the objectives page"""
 objective_page_router = APIRouter(prefix='/objectives', tags=['Router for the Objectives Page'])
@@ -71,16 +82,15 @@ async def get_objectives(user:Annotated[Users, Depends(authenticate_user_session
         #building the ongoing objectives for the current page
         ongoing_objectives = []
         for objective in current_objectives:
-            current_progress = await retrieve_objective_progress(objective, session_db)
-
-            #formatting the assigned date with the weekday last
-            assigned_at = objective.assigned_at
+            latest_progress = await retrieve_objective_progress(objective, session_db)
 
             ongoing_objectives.append(OngoingObjectives(
+                id=str(objective.id),
                 name=objective.name,
                 objective=objective.objective,
-                created_at=f'{assigned_at:%b} {assigned_at.day}, {assigned_at:%A}',
-                current_progress=current_progress
+                created_at=format_page_date(objective.assigned_at),
+                current_progress=latest_progress.progress if latest_progress else None,
+                last_progress_time=format_page_date(latest_progress.created_at) if latest_progress else ''
             ))
     except Exception as error:
         raise HTTPException(status_code=500, detail='Unable to load your objectives right now.') from error
@@ -98,3 +108,89 @@ async def get_objectives(user:Annotated[Users, Depends(authenticate_user_session
         precursor=current_objectives[0].assigned_at.isoformat() if current_objectives else None,
         cursor=current_objectives[-1].assigned_at.isoformat() if current_objectives else None
     )
+
+"""Get route for a specific objective"""
+@objective_page_router.get('/{objective_id}', response_model=ObjectivePageInfo)
+async def get_specific_objective(objective_id:str,
+                                 user:Annotated[Users, Depends(authenticate_user_session)],
+                                 session_db:Annotated[AsyncSession, Depends(get_relational_database)]):
+    #casting the objective ID to match the SQL UUID column
+    try:
+        objective_uuid = UUID(objective_id)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail='The objective ID must be a valid UUID.') from error
+
+    try:
+        #getting the objective assigned to the authenticated user
+        objective_query = await session_db.execute(select(Objective).where(
+            Objective.id == objective_uuid,
+            Objective.user_id == user.id
+        ))
+        objective = objective_query.scalar_one_or_none()
+        if not objective:
+            raise HTTPException(status_code=404, detail='Objective not found.')
+
+        #getting the user's selected sending address
+        if objective.user_address_id:
+            address_query = select(UserEmail.email_address).where(
+                UserEmail.id == objective.user_address_id,
+                UserEmail.user_id == user.id
+            )
+        elif objective.agent_address_id:
+            address_query = select(AgentAddress.agent_inbox_id).where(
+                AgentAddress.id == objective.agent_address_id,
+                AgentAddress.user_id == user.id
+            )
+        elif not objective.user_address_id and not objective.agent_address_id:
+            raise HTTPException(status_code=409, detail='No sending address is assigned to this objective.')
+
+        address_result = await session_db.execute(address_query)
+        communication_channel = address_result.scalar_one_or_none()
+        if not communication_channel:
+            raise HTTPException(status_code=404, detail='The objective sending address was not found.')
+
+        #getting the conversation thread assigned to the objective
+        thread_query = await session_db.execute(select(ConversationThread).where(
+            ConversationThread.objective_id == objective.id,
+            ConversationThread.user_id == user.id
+        ))
+        conversation_thread = thread_query.scalar_one_or_none()
+
+        if not conversation_thread:
+            raise HTTPException(status_code=404, detail='No conversation thread was found for this objective.')
+
+        #using the objective contact until the conversation exists in the graph
+        conversation_channel = [objective.contact_user]
+        conversation = await Conversations.nodes.get_or_none(
+            conversation_thread_id=str(conversation_thread.id)
+        )
+        if conversation:
+            #getting the participants outside the sending mailbox
+            participants = await conversation.email_participants.all()
+            conversation_channel = []
+            for participant in participants:
+                email_address = participant.email_address
+                if email_address and email_address.casefold() != communication_channel.casefold():
+                    conversation_channel.append(email_address)
+
+        #getting the progress history from the first update to the latest
+        progress_documents = await ConversationProgress.find(
+            ConversationProgress.conversation_thread_id == conversation_thread.id
+        ).sort('created_at').to_list()
+        progress = [
+            ObjectiveProgress(name=update.name, progress=update.progress)
+            for update in progress_documents
+        ]
+
+        return ObjectivePageInfo(
+            name=objective.name,
+            objective=objective.objective,
+            instructions=objective.instructions,
+            communication_channel=communication_channel,
+            conversation_channel=conversation_channel,
+            progress=progress
+        )
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(status_code=500, detail='Unable to load your objective right now.') from error

@@ -18,7 +18,7 @@ For a delegated inbound conversation, reply in the existing thread. For an outbo
 
 Each tool handles the steps for its action in one call. Supply the content described in the tool schema. Wim supplies the account, recipient, and conversation details from the delegated task.
 
-When an action would meaningfully move the conversation forward, include a short `progress_summary` in the same tool call. Describe the change and what remains. Omit it for routine exchanges with no progress. Wim records the update after the tool succeeds. Describe a queued email as queued.
+When an action would meaningfully move the conversation forward, include a short `progress_summary` in the same tool call. Describe the change and what remains. You can add a short `progress_name` for the update. Omit both for routine exchanges with no progress. Wim records the update after the tool succeeds. Describe a queued email as queued.
 
 ## Wait for confirmation
 

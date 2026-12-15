@@ -3,9 +3,14 @@ from server.models.document.conversations.conversation_progress import Conversat
 from uuid import UUID
 
 """Worker -> records what changed in a conversation"""
-async def save_conversation_progress(conversation_thread_id:UUID, progress_summary:str):
+async def save_conversation_progress(conversation_thread_id:UUID,
+                                     progress_summary:str,
+                                     progress_name:str | None=None):
     progress = ConversationProgress(
         conversation_thread_id=conversation_thread_id,
         progress=progress_summary.strip()
     )
+    if isinstance(progress_name, str) and progress_name.strip():
+        progress.name = progress_name.strip()
+
     await progress.insert()
