@@ -14,7 +14,8 @@ async def send_email(base_url:str,
                      http_client:ClientSession,
                      to:list[dict[str, str]] | None=None,
                      subject:str | None=None,
-                     reply_to_message_id:str | None=None):
+                     reply_to_message_id:str | None=None,
+                     message_id:str | None=None):
     #configuring the EmailEngine account and API token
     url = f"{base_url.rstrip('/')}/v1/account/{quote(account_id, safe='')}/submit"
     headers = {'Authorization':f'Bearer {access_token}'}
@@ -31,6 +32,8 @@ async def send_email(base_url:str,
         if not to:
             raise ValueError('A recipient is required to start an email.')
         data['to'] = to
+        if message_id:
+            data['messageId'] = message_id
         if subject is not None:
             data['subject'] = subject
 

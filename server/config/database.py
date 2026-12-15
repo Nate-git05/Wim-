@@ -110,6 +110,9 @@ class CacheDatabase:
     async def retrieve_list(self, cache_key:str):
         return await self.cache_db.lrange(cache_key, 0, -1)
 
+    async def remove_list_item(self, cache_key:str, value:str):
+        return await self.cache_db.lrem(cache_key, 1, value)
+
     #Closes connection 
     async def close_cache(self):
         try:

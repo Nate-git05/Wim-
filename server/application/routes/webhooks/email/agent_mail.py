@@ -16,6 +16,7 @@ from server.application.services.webhooks.agentmail_utils import (
     validate_agent_mail_events,
     validate_agent_mail_recived_webhook,
     check_if_address_in_graph,
+    check_recipients_in_graph,
     check_if_org_in_graph,
     build_received_event_context,
     build_email_message_context
@@ -179,6 +180,11 @@ async def agent_mail_recieved(
             contact_address=sender_address,
             user_address=agent_address.agent_inbox_id
         )
+        await check_recipients_in_graph(
+            recipients=current_email['to'],
+            user_address=agent_address.agent_inbox_id,
+            sender_address=sender_address
+        )
 
         #checks if org is in graph 
         if conversation_context.organization:
@@ -245,7 +251,6 @@ async def agent_mail_recieved(
                 policy_instructions=responding_policy.instructions,
                 context_message=conversation_context,
                 ticket_object=None,
-                objective_object=objective
             )
             await reasoning_agent.run_agent(
                 delegation=objective.instructions if objective else None,

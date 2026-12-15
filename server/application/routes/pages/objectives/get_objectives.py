@@ -160,7 +160,7 @@ async def get_specific_objective(objective_id:str,
             raise HTTPException(status_code=404, detail='No conversation thread was found for this objective.')
 
         #using the objective contact until the conversation exists in the graph
-        conversation_channel = [objective.contact_user]
+        conversation_channel = getattr(objective, 'contacts_emails_to', None) or [objective.contact_user]
         conversation = await Conversations.nodes.get_or_none(
             conversation_thread_id=str(conversation_thread.id)
         )

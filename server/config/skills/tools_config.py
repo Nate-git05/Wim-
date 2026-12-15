@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
 from server.models.relational.delegations.objectives import Objective
 from server.models.relational.delegations.tickets import Ticket
 from server.application.agent.tools.definitions.progress_update import save_conversation_progress
-from server.config.database import CacheDatabase, InterventionQueues
+from server.config.database import CacheDatabase, CacheValueType, InterventionQueues
 from server.application.agent.tools.definitions.email.intervene_user import (
     retrieve_intervention_user_id,
     queue_intervention,
@@ -22,8 +22,7 @@ from server.application.agent.triage_agent import (
 from server.application.agent.tools.definitions.email.initiate_email import (
     send_initial_email,
     send_email_engine_initial_email,
-    create_conversation_node,
-    create_initial_thread_document
+    save_sent_objective
 )
 from server.application.agent.tools.definitions.email.reply_email import (
     retrieve_conversation_object_id,
@@ -31,7 +30,7 @@ from server.application.agent.tools.definitions.email.reply_email import (
     send_reply_email,
     create_thread_document
 )
-from uuid import UUID
+from uuid import UUID, uuid4
 import json
 import logging
 
@@ -166,99 +165,81 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
             'thread_id':response.thread_id
         }, conversation['conversation_thread_id'], progress_summary, progress_name)
 
-    #saving the first message and linking the conversation to the existing channels
-    async def save_initial_conversation(objective:Objective,
-                                        conversation_thread_id:UUID,
-                                        subject:str,
-                                        email_text:str,
-                                        delivery_result:dict[str, str | None],
-                                        progress_summary:str | None,
-                                        progress_name:str | None) -> str:
-        try:
-            message_id = delivery_result.get('message_id')
-            if not message_id:
-                raise ValueError('The provider did not return a message ID.')
-
-            await create_initial_thread_document(
-                conversation_thread_id=conversation_thread_id,
-                message_id=message_id,
-                sender_address=objective.user,
-                recipient_address=objective.contact_user,
-                email_text=email_text
-            )
-            await create_conversation_node(
-                conversation_thread_id=conversation_thread_id,
-                sender_address=objective.user,
-                recipient_address=objective.contact_user,
-                subject=subject
-            )
-        except Exception as error:
-            detail = str(error) or 'Unable to save the conversation.'
-            delivery_result['error'] = f'The email was {delivery_result["status"]}. Do not send it again. Saving the conversation failed: {detail}'
-
-        delivery_result['conversation_thread_id'] = str(conversation_thread_id)
-        if 'error' in delivery_result:
-            return json.dumps(delivery_result)
-
-        return await finish_tool(delivery_result, conversation_thread_id, progress_summary, progress_name)
-
     #tool wrapper -> starts a conversation from the user's connected inbox
     async def initiate_email(subject:str,
                              email_text:str, *,
-                             objective:Objective,
-                             conversation_thread_id:UUID,
-                             email_engine_account_id:str,
+                             payload_key:str,
                              progress_summary:str | None=None,
                              progress_name:str | None=None) -> str:
-        try:
-            if not email_engine_url or not email_engine_account_id:
-                return 'An EmailEngine URL and account ID are required to initiate an email.'
+        if not email_engine_url:
+            return 'An EmailEngine URL is required to initiate an email.'
 
+        try:
+            cached = await cache_db.retrieve(payload_key)
+            if not cached:
+                return 'The pending objective was not found.'
+
+            objective = json.loads(cached)
+            account_id = objective['address_id']
+            message_id = f"<{uuid4()}@{objective['sender'].rsplit('@', 1)[1]}>"
+            pending = json.dumps({
+                'payload_key':payload_key,
+                'message_id':message_id,
+                'subject':subject,
+                'email_text':email_text,
+                'progress_summary':progress_summary,
+                'progress_name':progress_name
+            })
+            #staging the message before submitting so an early webhook can match it
+            await cache_db.insert_list_item(f'agent:objective:{account_id}', pending, CacheValueType.PENDING_EMAIL)
             response = await send_email_engine_initial_email(
                 base_url=email_engine_url,
-                account_id=email_engine_account_id,
+                account_id=account_id,
                 access_token=email_engine_access_token,
-                recipient_address=objective.contact_user,
+                recipient_address=objective['recipients'],
                 subject=subject,
                 email_text=email_text,
-                http_client=http_client
+                http_client=http_client,
+                message_id=message_id
             )
         except Exception as error:
-            return str(error) or 'Unable to initiate the email through EmailEngine.'
+            return f'Unable to confirm submission. Do not resend automatically: {error}'
 
-        return await save_initial_conversation(objective, conversation_thread_id, subject, email_text, {
-            'status':'queued',
-            'message_id':response.get('messageId') if isinstance(response, dict) else None,
-            'queue_id':response.get('queueId') if isinstance(response, dict) else None
-        }, progress_summary, progress_name)
+        return json.dumps({'status':'queued', 'message_id':message_id, 'queue_id':response.get('queueId')})
 
     #tool wrapper -> starts a conversation from the agent's AgentMail inbox
     async def initiate_agentmail_email(subject:str,
                                        email_text:str, *,
-                                       objective:Objective,
-                                       conversation_thread_id:UUID,
-                                       agent_mail_inbox_id:str,
+                                       payload_key:str,
                                        progress_summary:str | None=None,
                                        progress_name:str | None=None) -> str:
         try:
-            if agent_mail_client is None or not agent_mail_inbox_id:
-                return 'An AgentMail client and inbox ID are required to initiate an email.'
+            cached = await cache_db.retrieve(payload_key)
+            if not cached or agent_mail_client is None:
+                return 'The pending objective or AgentMail client was not found.'
 
+            objective = json.loads(cached)
             response = await send_initial_email(
                 agent_mail_client=agent_mail_client,
-                inbox_id=agent_mail_inbox_id,
-                recipient_address=objective.contact_user,
+                inbox_id=objective['sender'],
+                recipient_address=objective['recipients'],
                 subject=subject,
                 email_text=email_text
             )
         except Exception as error:
             return str(error) or 'Unable to initiate the email through AgentMail.'
 
-        return await save_initial_conversation(objective, conversation_thread_id, subject, email_text, {
-            'status':'sent',
-            'message_id':response.message_id,
-            'thread_id':response.thread_id
-        }, progress_summary, progress_name)
+        try:
+            async with session_factory() as session_db, session_db.begin():
+                await save_sent_objective(
+                    session_db, objective, response.thread_id, response.message_id,
+                    subject, email_text, progress_summary, progress_name,
+                    connected_email=False
+                )
+        except Exception as error:
+            return f'AgentMail sent the email. Do not send it again. Saving the conversation failed: {error}'
+
+        return json.dumps({'status':'sent', 'message_id':response.message_id, 'thread_id':response.thread_id})
 
     #tool wrapper -> requests confirmation for the current conversation
     async def intervene_email(summary:str,

@@ -6,7 +6,7 @@ from server.application.routes.auth.onboard import identity, verify
 from server.application.routes.auth import login
 from server.application.routes.webhooks.email.agent_mail import agentmail_webhook_router
 from server.application.routes.webhooks.email.email_engine import email_engine_router
-from server.application.routes.pages.objectives.get_objectives import objective_page_router
+from server.application.routes.pages.objectives.objective_actions import objective_page_router
 from server.landing.routes.register import landing_router
 
 """Mounting the routes for the Wim application"""

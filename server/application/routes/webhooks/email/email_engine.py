@@ -1,17 +1,19 @@
 #File for the webhook for email engine API
 from fastapi.routing import APIRouter
 from fastapi.exceptions import HTTPException
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from aiohttp import ClientSession
 from server.application.agent.reasoning_agent import AgentMessage, MessageType, ReasoningAgent
 from server.application.agent.triage_agent import AgentType, ContextInput, TriageAgent
 from server.application.services.webhooks.agentmail_utils import (
     check_if_address_in_graph,
+    check_recipients_in_graph,
     check_if_org_in_graph
 )
 from server.application.services.webhooks.email_engine_utils import (
     validate_email_engine,
     cache_pending_ticket,
+    finalize_objective_email,
     retrieve_email_thread,
     retrieve_email_text
 )
@@ -31,7 +33,6 @@ from server.dependency.dependencies import (
 from server.models.relational.channels.email.user_email import UserEmail
 from server.models.relational.conversations.conversation_thread import ConversationThread
 from server.models.relational.delegations.tickets import Ticket
-from server.models.relational.delegations.objectives import Objective
 from server.models.relational.agent.agent_address import AgentAddress, AddressState
 from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
 from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
@@ -125,6 +126,11 @@ async def email_engine_received(
             contact_address=sender_address,
             user_address=user_address
         )
+        await check_recipients_in_graph(
+            recipients=current_email['to'],
+            user_address=user_address,
+            sender_address=sender_address
+        )
     except HTTPException:
         raise
     except Exception as error:
@@ -139,6 +145,24 @@ async def email_engine_received(
             ConversationThread.user_address_id == user_email.id
         ))
         conversation_thread = thread_query.scalar_one_or_none()
+
+    #matching the first reply to an outbound objective before EmailEngine's thread ID is known
+    reply_to_message_id = message_data.get('inReplyTo')
+    if not conversation_thread and isinstance(reply_to_message_id, str) and reply_to_message_id:
+        thread_query = await session_db.execute(select(ConversationThread).where(
+            ConversationThread.thread_id == reply_to_message_id,
+            ConversationThread.user_id == user_email.user_id,
+            ConversationThread.user_address_id == user_email.id,
+            ConversationThread.objective_id.is_not(None)
+        ))
+        conversation_thread = thread_query.scalar_one_or_none()
+        if conversation_thread and thread_id:
+            conversation_thread.thread_id = thread_id
+            try:
+                await session_db.commit()
+            except Exception:
+                await session_db.rollback()
+                raise
 
     #loading prior messages from the document database
     thread_history = []
@@ -271,7 +295,6 @@ async def email_engine_received(
         policy_instructions=responding_policy.instructions,
         context_message=conversation_context,
         ticket_object=delegation if isinstance(delegation, Ticket) else None,
-        objective_object=delegation if isinstance(delegation, Objective) else None
     )
     await reasoning_agent.run_agent(
         delegation=delegation.instructions,
@@ -283,6 +306,7 @@ async def email_engine_received(
 """Route for outbound delivery events -> EmailEngine"""
 @email_engine_router.post('/events', response_model=EmailEngineWebhookResponse)
 async def email_engine_delivery_events(
+    request:Request,
     payload:Annotated[dict, Depends(validate_email_engine)],
     cache_db:Annotated[CacheDatabase, Depends(get_cache_db)],
     event_id:Annotated[str | None, Header(alias='X-EE-Wh-Event-Id')]=None
@@ -299,6 +323,12 @@ async def email_engine_delivery_events(
     if not event_id or not isinstance(account_id, str) or not account_id:
         raise HTTPException(status_code=400, detail='The EmailEngine event ID and account are required.')
 
+    if event_type in (EmailEngineWebhookEvents.SENT, EmailEngineWebhookEvents.FAILED):
+        await finalize_objective_email(
+            request, cache_db, account_id, data,
+            failed=event_type == EmailEngineWebhookEvents.FAILED
+        )
+
     #preserving the provider IDs and keeping failed attempts distinct from terminal failures
     delivery_event = {
         'event_id':event_id,
@@ -311,6 +341,9 @@ async def email_engine_delivery_events(
         'recipient':data.get('recipient'),
         'response':data.get('response') or data.get('smtpResponse')
     }
+    if event_type == EmailEngineWebhookEvents.SENT:
+        delivery_event['original_message_id'] = data.get('originalMessageId')
+
     await cache_db.insert(
         key=f'emailengine:delivery:{event_id}',
         value=json.dumps(delivery_event),

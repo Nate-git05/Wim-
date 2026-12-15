@@ -20,6 +20,8 @@ from enum import StrEnum
 class ObjectiveState(StrEnum):
     ACTIVE='ACTIVE'
     COMPLETED='COMPLETED'
+    CANCELED='CANCELED'
+    HANDED_BACK='HANDED_BACK'
 
 """SQL object for the user created objective"""
 class Objective(Base):
@@ -42,6 +44,7 @@ class Objective(Base):
     #contact attributes 
     user:Mapped[str] = mapped_column(String, nullable=False)
     contact_user:Mapped[str] = mapped_column(String, nullable=False)
+    contacts_emails_to:Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
     #list of needed confirmations 
     confirmations_lst:Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
@@ -53,3 +56,5 @@ class Objective(Base):
 
     #audit attributes 
     assigned_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    canceled_at:Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    handed_back_at:Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

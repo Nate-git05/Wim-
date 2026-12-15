@@ -28,6 +28,7 @@ from server.dependency.dependencies import (
     get_agent_mail_access_token
 )
 from datetime import datetime, timezone
+from email.utils import parseaddr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -178,11 +179,31 @@ async def check_if_address_in_graph(contact_address:str,
             await contact_channel.save()
 
         #relationship -> user node <-> contact node -> address contacts you
-        if contact_channel != address_channel:
+        if contact_channel != address_channel and not await contact_channel.email_contact.is_connected(address_channel):
             await contact_channel.email_contact.connect(address_channel)
         return contact_channel
     except Exception as error:
         raise error
+
+#helper -> checks each additional recipient from either email provider
+async def check_recipients_in_graph(recipients:list[dict] | list[str] | None,
+                                    user_address:str,
+                                    sender_address:str):
+    if not isinstance(recipients, list):
+        return
+
+    #the sending address was checked separately and the receiving inbox already exists
+    checked_addresses = {user_address.casefold(), sender_address.casefold()}
+    for recipient in recipients:
+        address = recipient.get('address') if isinstance(recipient, dict) else recipient
+        if not isinstance(address, str):
+            continue
+        email_address = parseaddr(address)[1]
+        if not email_address or email_address.casefold() in checked_addresses:
+            continue
+
+        await check_if_address_in_graph(contact_address=email_address, user_address=user_address)
+        checked_addresses.add(email_address.casefold())
 
 #helper -> check if organization is in graph
 async def check_if_org_in_graph(organization_address:str,
@@ -196,7 +217,7 @@ async def check_if_org_in_graph(organization_address:str,
             raise Exception('Unable to link the organization because the receiving email address is missing from the graph.')
 
         #checking if org is in graph 
-        org_domain = organization_address.rsplit('@', 1)[1].lower() #gets the domain of the address
+        org_domain = organization_address.rsplit('@', 1)[1].lower()
         organization_node = await Organization.nodes.get_or_none(
             domain=org_domain
         )
@@ -212,8 +233,10 @@ async def check_if_org_in_graph(organization_address:str,
             await organization_node.save()
 
         #relationship mapping -> contacted and emails under
-        await organization_node.contacted_emails.connect(address_channel)
-        await organization_node.organization_emails.connect(address_node)
+        if not await organization_node.contacted_emails.is_connected(address_channel):
+            await organization_node.contacted_emails.connect(address_channel)
+        if not await organization_node.organization_emails.is_connected(address_node):
+            await organization_node.organization_emails.connect(address_node)
     except Exception as error:
         raise error
 

@@ -3,6 +3,9 @@ from fastapi.exceptions import HTTPException
 from fastapi.requests import Request
 from fastapi import Depends
 from aiohttp import ClientError, ClientSession
+from server.application.agent.tools.definitions.email.initiate_email import save_sent_objective
+from server.models.relational.channels.email.user_email import UserEmail
+from sqlalchemy import select
 from server.application.agent.triage_agent import PendingTicket
 from server.models.document.conversations.conversation_thread import ThreadMessage
 from server.dependency.dependencies import (
@@ -187,3 +190,59 @@ async def validate_email_engine(request:Request,
             status_code=400,
             detail=str(error)
         )
+
+
+#Worker -> consumes the pending objective that matches the outbound event
+async def finalize_objective_email(request:Request,
+                                   cache_db:CacheDatabase,
+                                   account_id:str,
+                                   data:dict,
+                                   failed:bool):
+    message_id = data.get('messageId')
+    if not isinstance(message_id, str) or not message_id:
+        return
+
+    try:
+        address_id = UUID(account_id)
+    except ValueError:
+        return
+
+    cache_key = f'agent:objective:{address_id}'
+    submitted_id = data.get('originalMessageId') or message_id
+    for entry in await cache_db.retrieve_list(cache_key):
+        pending = json.loads(entry)
+        if pending['message_id'] == submitted_id:
+            break
+    else:
+        return
+
+    if failed:
+        await cache_db.remove_list_item(cache_key, entry)
+        return
+
+    cached = await cache_db.retrieve(pending['payload_key'])
+    if not cached:
+        raise HTTPException(status_code=409, detail='The pending objective payload is unavailable.')
+    objective = json.loads(cached)
+    envelope = data.get('envelope')
+    sender = envelope.get('from') if isinstance(envelope, dict) else None
+    if not isinstance(sender, str) or sender.casefold() != objective['sender'].casefold():
+        raise HTTPException(status_code=400, detail='The sent email sender does not match the pending objective.')
+
+    database = request.app.state.relational_database
+    async with database.async_session() as session_db, session_db.begin():
+        address = await session_db.scalar(select(UserEmail).where(
+            UserEmail.id == address_id,
+            UserEmail.user_id == UUID(objective['user_id'])
+        ))
+        if not address or address.email_address.casefold() != sender.casefold():
+            raise HTTPException(status_code=404, detail='The connected sending address was not found.')
+
+        await save_sent_objective(
+            session_db, objective, message_id, message_id,
+            pending['subject'], pending['email_text'],
+            pending['progress_summary'], pending['progress_name'],
+            connected_email=True
+        )
+
+    await cache_db.remove_list_item(cache_key, entry)

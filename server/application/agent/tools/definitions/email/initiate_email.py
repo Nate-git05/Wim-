@@ -5,6 +5,12 @@ from server.application.services.agent.utils import send_email
 from server.models.document.conversations.conversation_thread import ThreadMessage
 from server.models.graph.channels.emails.email_channel import EmailChannel
 from server.models.graph.conversations.conversation import Conversations
+from server.models.relational.conversations.conversation_thread import ConversationThread
+from server.models.relational.delegations.objectives import Objective
+from server.models.document.conversations.conversation_progress import ConversationProgress
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID, uuid5
 from datetime import datetime, timezone
 import asyncio
@@ -13,10 +19,11 @@ import asyncio
 #Worker -> sends a new email from the agent's inbox
 async def send_initial_email(agent_mail_client:AgentMail,
                              inbox_id:str,
-                             recipient_address:str,
+                             recipient_address:str | list[str],
                              subject:str,
                              email_text:str):
-    if not all(value.strip() for value in (inbox_id, recipient_address, subject, email_text)):
+    recipients = [recipient_address] if isinstance(recipient_address, str) else recipient_address
+    if not recipients or not all(value.strip() for value in (inbox_id, subject, email_text, *recipients)):
         raise ValueError('An inbox, recipient, subject, and email text are required.')
 
     #AgentMail returns the message ID and the new thread ID
@@ -32,11 +39,13 @@ async def send_initial_email(agent_mail_client:AgentMail,
 async def send_email_engine_initial_email(base_url:str,
                                           account_id:str,
                                           access_token:str,
-                                          recipient_address:str,
+                                          recipient_address:str | list[str],
                                           subject:str,
                                           email_text:str,
-                                          http_client:ClientSession):
-    if not all(value.strip() for value in (account_id, recipient_address, subject, email_text)):
+                                          http_client:ClientSession,
+                                          message_id:str | None=None):
+    recipients = [recipient_address] if isinstance(recipient_address, str) else recipient_address
+    if not recipients or not all(value.strip() for value in (account_id, subject, email_text, *recipients)):
         raise ValueError('An account, recipient, subject, and email text are required.')
 
     #submitting a new message without a reply reference
@@ -46,18 +55,19 @@ async def send_email_engine_initial_email(base_url:str,
         access_token=access_token,
         text=email_text,
         http_client=http_client,
-        to=[{'address':recipient_address}],
-        subject=subject
+        to=[{'address':address} for address in recipients],
+        subject=subject,
+        message_id=message_id
     )
 
 #Worker -> creates the conversation and links the existing email channels
 async def create_conversation_node(conversation_thread_id:UUID,
                                    sender_address:str,
-                                   recipient_address:str,
+                                   recipient_address:str | list[str],
                                    subject:str):
     #retrieving the email channels already created by the webhook
     sender_channel = await EmailChannel.nodes.get(email_address=sender_address)
-    recipient_channel = await EmailChannel.nodes.get(email_address=recipient_address)
+    recipients = [recipient_address] if isinstance(recipient_address, str) else recipient_address
 
     #using the SQL thread ID to reuse the conversation when saving is retried
     conversation, = await Conversations.nodes.bulk_get_or_create(
@@ -68,9 +78,11 @@ async def create_conversation_node(conversation_thread_id:UUID,
         merge_by={'keys':['conversation_thread_id']}
     )
 
-    #connecting both email addresses to the conversation
+    #connecting the sending address and recipients to the conversation
     await conversation.email_participants.connect(sender_channel)
-    await conversation.email_participants.connect(recipient_channel)
+    for address in recipients:
+        recipient_channel = await EmailChannel.nodes.get(email_address=address)
+        await conversation.email_participants.connect(recipient_channel)
 
     return conversation
 
@@ -97,3 +109,81 @@ async def create_initial_thread_document(conversation_thread_id:UUID,
     await thread_message.save()
 
     return thread_message
+
+
+#Worker -> persists the objective and its first conversation after the send is accepted
+async def save_sent_objective(session_db:AsyncSession,
+                              payload:dict,
+                              thread_id:str,
+                              message_id:str,
+                              subject:str,
+                              email_text:str,
+                              progress_summary:str | None,
+                              progress_name:str | None,
+                              *,
+                              connected_email:bool):
+    from server.application.services.pages.utils import check_objective_recipients_in_graph
+
+    objective_id = UUID(payload['id'])
+    user_id = UUID(payload['user_id'])
+    address_id = UUID(payload['address_id'])
+    agent_address_id = UUID(payload['agent_address_id'])
+    recipients = payload['recipients']
+    await session_db.execute(insert(Objective).values(
+        id=objective_id,
+        name=payload['name'],
+        objective=payload['objective'],
+        instructions=payload['instructions'],
+        user=payload['sender'],
+        contact_user=recipients[0],
+        contacts_emails_to=recipients,
+        confirmations_lst=payload['required_confirmations'],
+        user_id=user_id,
+        agent_address_id=None if connected_email else agent_address_id,
+        user_address_id=address_id if connected_email else None,
+        assigned_at=datetime.fromisoformat(payload['assigned_at'])
+    ).on_conflict_do_nothing(index_elements=[Objective.id]))
+    await session_db.scalar(select(Objective.id).where(Objective.id == objective_id).with_for_update())
+
+    existing_thread_id = await session_db.scalar(select(ConversationThread.id).where(
+        ConversationThread.objective_id == objective_id
+    ))
+    if existing_thread_id:
+        return existing_thread_id
+
+    conversation = ConversationThread(
+        id=uuid5(objective_id, message_id),
+        thread_id=thread_id,
+        user_id=user_id,
+        user_address_id=address_id if connected_email else None,
+        agent_address_id=agent_address_id,
+        objective_id=objective_id,
+        created_at=datetime.now(timezone.utc)
+    )
+    session_db.add(conversation)
+    await session_db.flush()
+
+    await check_objective_recipients_in_graph(recipients, payload['sender'])
+    await create_initial_thread_document(
+        conversation_thread_id=conversation.id,
+        message_id=message_id,
+        sender_address=payload['sender'],
+        recipient_address=', '.join(recipients),
+        email_text=email_text
+    )
+    await create_conversation_node(
+        conversation_thread_id=conversation.id,
+        sender_address=payload['sender'],
+        recipient_address=recipients,
+        subject=subject
+    )
+    if progress_summary:
+        progress = ConversationProgress(
+            id=uuid5(conversation.id, message_id),
+            conversation_thread_id=conversation.id,
+            progress=progress_summary,
+            name=progress_name or 'Progress update'
+        )
+        await progress.save()
+
+    return conversation.id
