@@ -1,31 +1,48 @@
 # Wim server
 
-Wim gives users an AI representative that can initiate and handle email conversations within the permissions they set. Users can connect a mailbox or use their dedicated AgentMail address. They can assign an Objective or delegate an existing conversation through a pending Ticket.
+Wim gives users an AI representative that can initiate and handle email conversations within the permissions they set. Users can connect a mailbox or use their dedicated AgentMail address, assign an Objective, or delegate a pending Ticket.
 
-## Run locally
+## Run Wim with Codex
 
-With the development configuration and local services in place, run the server from this directory.
+Run these commands from the repository's `server/` directory. Use Python 3.14 and Docker for the local EmailEngine setup.
 
-```bash
-.venv/bin/python app.py
-```
+1. Create the virtual environment and install dependencies.
 
-The server listens at `http://localhost:8000`. FastAPI’s interactive API documentation is at `/docs`.
+   ```bash
+   python3.14 -m venv .venv
+   .venv/bin/python -m pip install -r requirements.txt
+   ```
 
-See [Local email integration](docs/email-dev-setup.md) for the EmailEngine Docker setup, tunnel, and webhook configuration.
+2. Make PostgreSQL, Redis, Neo4j, and MongoDB reachable from the server. Supply the environment variables referenced in `config/yaml_files/dev.yaml`, or copy it to the ignored `config/yaml_files/dev.local.yaml` and configure that copy. Use a UUID for the Wim private key. Use the AgentMail API key and separate received and events webhook signing secrets. See the [local email setup](docs/email-dev-setup.md) for EmailEngine, webhook registration, and Google Calendar.
+3. For a fresh development database, apply the migrations.
+
+   ```bash
+   PYTHONPATH=.. WIM_ENV=dev .venv/bin/python scripts/migrate_databases.py
+   ```
+
+4. Start the API and static client together.
+
+   ```bash
+   PYTHONPATH=.. WIM_ENV=dev .venv/bin/python -B -m uvicorn server.app:app \
+     --host 127.0.0.1 --port 8000 --no-access-log
+   ```
+
+   In Codespaces, bind to `0.0.0.0` and use the forwarded port 8000 URL. For another HTTPS tunnel, set `WIM_MCP_PUBLIC_URL` to its public origin before startup if testing MCP. Use the same HTTPS origin for the relevant OAuth and webhook callbacks.
+
+5. Open [the Wim client](http://localhost:8000/mockup/) or [the API docs](http://localhost:8000/docs). For a quick smoke test, check the client and OAuth discovery.
+
+   ```bash
+   curl -fsS http://localhost:8000/mockup/ -o /dev/null
+   curl -fsS http://localhost:8000/.well-known/oauth-protected-resource/mcp
+   ```
+
+For a Codex run, keep Uvicorn running and report the client URL, API documentation URL, and any unavailable dependencies. Keep credentials in environment variables or ignored local files. Use read-only smoke checks unless the user authorizes a live email test.
 
 ## Database migrations
 
-Apply the PostgreSQL, Neo4j, and MongoDB development schemas before starting Wim.
+The migration command supports `--database postgres`, `--database neo4j`, and `--database mongodb` for individual stores. It reads the dev database URIs or the `WIM_MIGRATION_POSTGRES_URI`, `WIM_MIGRATION_NEO4J_URI`, and `WIM_MIGRATION_MONGODB_URI` overrides. It creates missing PostgreSQL tables, upgrades the delegation schema, installs Neo4j indexes and constraints, and initializes MongoDB collections and indexes. MongoDB uses the `wim` database when the URI omits a database name.
 
-```bash
-PYTHONPATH=.. .venv/bin/python scripts/migrate_databases.py
-```
+## Related docs
 
-Use `--database postgres`, `--database neo4j`, or `--database mongodb` to apply one migration independently. The command reads the dev database URIs or the `WIM_MIGRATION_POSTGRES_URI`, `WIM_MIGRATION_NEO4J_URI`, and `WIM_MIGRATION_MONGODB_URI` environment overrides. It creates missing PostgreSQL tables, upgrades the existing delegation schema, installs Neo4j indexes and constraints, and initializes MongoDB collections and indexes. MongoDB reads the database name and any explicit port from `mongodb_uri` and uses the `wim` database if the URI omits a database name.
-
-## Next steps
-
-1. Build the Profile page.
-2. Test the existing server flows from the CLI.
-3. Resume page development with the [Network page specification](docs/network-page.md).
+- [Connect Claude or ChatGPT to Wim](docs/mcp-setup.md)
+- [Network page specification](docs/network-page.md)

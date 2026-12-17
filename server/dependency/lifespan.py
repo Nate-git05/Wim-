@@ -55,8 +55,16 @@ from server.application.agent.tools.schemas.email.completion_schema import (
     COMPLETE_AGENTMAIL_EMAIL_SCHEMA
 )
 from server.models.document.schema import initialize_document_models
+from neomodel import adb
 from neomodel.config import get_config
 from aiohttp import ClientSession
+from uuid import UUID
+from server.application.agent.tools.definitions.calendar.google_calendar import configure_calendar_tools
+from server.application.agent.tools.schemas.calendar.google_calendar import (
+    CHECK_CALENDAR_AVAILABILITY_SCHEMA, BOOK_CALENDAR_EVENT_SCHEMA
+)
+from server.application.services.calendar.google_calendar import CalendarSettings
+from server.application.services.webhooks.event_log import configure_mail_logging
 from agents import set_default_openai_key
 from pymongo import AsyncMongoClient
 
@@ -64,6 +72,7 @@ from pymongo import AsyncMongoClient
 @asynccontextmanager
 async def lifespan(app:FastAPI):
     """Initializing the server's databases"""
+    configure_mail_logging()
     #relational database -> Postgres
     relational_database = RelationalDatabase(
         uri=POSTGRES_URI
@@ -79,7 +88,6 @@ async def lifespan(app:FastAPI):
 
     #graph database -> Neo4j
     config = get_config()
-    config.database_url = NEO4J_URI #configuring neo4j uri
     config.max_connection_pool_size = MAX_CONNECTIONS_POOL_SIZE
 
     #document database -> MongoDB
@@ -131,6 +139,12 @@ async def lifespan(app:FastAPI):
         COMPLETE_EMAIL_SCHEMA,
         COMPLETE_AGENTMAIL_EMAIL_SCHEMA
     ]
+    calendar_settings = CalendarSettings.load()
+    if calendar_settings:
+        app.state.agent_tools.update(configure_calendar_tools(
+            relational_database.async_session, http_client, calendar_settings, UUID(str(PRIVATE_KEY))
+        ))
+        app.state.agent_tool_schemas.extend([CHECK_CALENDAR_AVAILABILITY_SCHEMA, BOOK_CALENDAR_EVENT_SCHEMA])
 
     """Configuring the server\'s Agent info"""
     #Triage Agent
@@ -161,8 +175,14 @@ async def lifespan(app:FastAPI):
             'objective':read_agent_skill(REASONING_OBJECTIVE_SKILL_FILE_PATH),
             'email_tools':read_agent_skill(EMAIL_TOOLS_SKILL_FILE_PATH)
         }
-        yield
+        await adb.set_connection(url=NEO4J_URI)
+        if mcp_app := getattr(app.state, "mcp_app", None):
+            async with mcp_app.router.lifespan_context(mcp_app):
+                yield
+        else:
+            yield
     finally:
+        await adb.close_connection()
         await http_client.close()
         await mongo_client.close()
         await cache_database.close_cache()

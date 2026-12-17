@@ -37,6 +37,8 @@ async def migrate_postgres(uri:str):
             await connection.exec_driver_sql((MIGRATIONS_DIR / 'fix_verification_schema.sql').read_text())
             await connection.exec_driver_sql((MIGRATIONS_DIR / 'add_delegation_columns.sql').read_text())
             await connection.exec_driver_sql((MIGRATIONS_DIR / 'fix_ticket_mailbox_foreign_keys.sql').read_text())
+            await connection.exec_driver_sql((MIGRATIONS_DIR / 'allow_emailengine_managed_tokens.sql').read_text())
+            await connection.exec_driver_sql((MIGRATIONS_DIR / 'allow_pending_usernames.sql').read_text())
 
             def verify_schema(sync_connection):
                 inspector = inspect(sync_connection)

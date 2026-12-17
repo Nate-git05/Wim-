@@ -183,7 +183,10 @@ async def delegate_ticket(ticket_id:str,
     if agent_address and agent_address.agent_inbox_id:
         tool_arguments['intervene_email'] = {
             'context':context, 'user_id':user.id, 'user_address':saved_ticket.user,
-            'agent_address':agent_address.agent_inbox_id
+            'agent_address':agent_address.agent_inbox_id,
+            'source':tool_arguments['reply_to_email']['source'],
+            'message_id':message_id,
+            'email_engine_account_id':str(account_id)
         }
 
     message = AgentMessage(

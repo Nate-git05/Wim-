@@ -18,6 +18,7 @@ class ContextInput(BaseModel):
     current_email:str
 
     agent_channel:bool #whether it comes from agent owned channel 
+    calendar_connected:bool=False
 
 #Model for context for thread/message sent to agent
 class ConversationContext(BaseModel):
@@ -129,7 +130,8 @@ class TriageAgent:
                 'content':{
                     'previous_thread':message.previous_thread,
                     'current_email':message.current_email,
-                    'agent_channel':message.agent_channel
+                    'agent_channel':message.agent_channel,
+                    'calendar_connected':message.calendar_connected
                 }
             }
         ]

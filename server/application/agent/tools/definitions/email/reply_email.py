@@ -63,7 +63,8 @@ async def send_reply_email(base_url:str,
 async def send_agentmail_reply(agent_mail_client:AgentMail,
                                inbox_id:str,
                                message_id:str,
-                               reply_text:str):
+                               reply_text:str,
+                               idempotency_key:str | None=None):
     if not message_id.strip():
         raise ValueError('The original AgentMail message ID is required to reply.')
     if not reply_text.strip():
@@ -74,7 +75,8 @@ async def send_agentmail_reply(agent_mail_client:AgentMail,
         agent_mail_client.inboxes.messages.reply,
         inbox_id=inbox_id,
         message_id=message_id,
-        text=reply_text
+        text=reply_text,
+        **({'idempotency_key':idempotency_key} if idempotency_key else {})
     )
 
 #Worker -> creates thread message document 

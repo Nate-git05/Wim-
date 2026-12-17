@@ -14,6 +14,8 @@ class Intervene(Document):
     #intervention attributes
     summary:str
     confirmation_question:str
+    decision:str | None=None
+    response:str | None=None
 
     #contact attributes
     message_to:str

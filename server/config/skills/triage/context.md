@@ -36,7 +36,9 @@ For a custom sender domain, name the organization only when the address and avai
 - `user_channel` is the receiving address. `other_channel` is the sender's address. Use the supplied email details and leave an address empty if it cannot be determined.
 - `requested_actions` lists the sender's explicit requests. Use an empty list if there are none.
 - `actionable` is true when the conversation requires input or action from the user.
-- `confirmation` is true when an outstanding decision, acceptance, decline, or approval is required. Capture what needs confirmation and any relevant terms in the message summary.
+- `confirmation` is true when the user has a concrete decision or approval to make before the next action. Capture the decision and relevant terms in the summary.
+- If the sender can clarify a missing detail, placeholder, or ambiguous answer, set `response_needed` to true and `confirmation` to false. Summarize what the sender needs to clarify so Wim can ask in the existing thread. Consider approval once the sender supplies the concrete terms.
+- For an AgentMail scheduling message with `calendar_connected` true, set `response_needed` to true and leave calendar availability to the scheduling tools. Preserve the proposed date, start, end or duration, and time zone exactly as provided. Set `confirmation` only for a separate decision the user must make.
 - `follow_up` indicates whether further follow-up is needed. Use null if it cannot be determined.
 - `follow_up_defined` describes what to follow up on, with whom, and when, if known. Use null when there is no defined follow-up.
 

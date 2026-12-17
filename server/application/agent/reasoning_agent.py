@@ -10,6 +10,7 @@ from server.models.relational.delegations.tickets import (
 )
 import json
 from enum import StrEnum
+from server.application.services.webhooks.event_log import log_mail
 
 """Model/Enum for the reasoning agent message"""
 #Enum for the agent 
@@ -29,6 +30,7 @@ class AgentMessage:
     ticket_object:Ticket | None
     objective_payload:dict | None=None
     ticket_email:dict | None=None
+    owner_approval:dict[str, str] | None=None
 
 """Configuration for the Reasoning Agent"""
 class ReasoningAgent:
@@ -112,6 +114,7 @@ class ReasoningAgent:
                     'confirmation':agent_message.context_message.confirmation,
                     'actionable':agent_message.context_message.actionable,
                     'requested_actions':agent_message.context_message.requested_actions,
+                    'owner_approval':agent_message.owner_approval,
                     'contacts':{
                         'user':agent_message.context_message.user_channel,
                         'other':agent_message.context_message.other_channel
@@ -153,9 +156,14 @@ class ReasoningAgent:
             tool_arguments['initiate_email'] = {'payload_key':objective_payload_key}
             tool_arguments['initiate_agentmail_email'] = {'payload_key':objective_payload_key}
 
-        tool_schemas = {schema['name']:schema for schema in self.tool_schemas}
+        calendar_tools = {'check_calendar_availability', 'book_calendar_event'}
+        tool_schemas = {
+            schema['name']:schema for schema in self.tool_schemas
+            if schema['name'] not in calendar_tools or schema['name'] in tool_arguments
+        }
 
         #running the Gemini requests off the event loop and awaiting the async workers
+        log_mail('reasoning.started', message_type=agent_message.message_type, available_tools=list(tool_arguments))
         response = await asyncio.to_thread(
             self.agent.interactions.create,
             model=self.agent_name,
@@ -166,6 +174,7 @@ class ReasoningAgent:
         while True:
             agent_tool_calls = [step for step in response.steps if step.type == 'function_call']
             if not agent_tool_calls:
+                log_mail('reasoning.finished', message_type=agent_message.message_type, outcome='no_more_tool_calls')
                 return
 
             results = []
@@ -173,6 +182,7 @@ class ReasoningAgent:
                 name = tool_called.name
                 tool = self.tool_map.get(name)
                 schema = tool_schemas.get(name)
+                log_mail('reasoning.tool', tool=name if schema else 'unknown', available=name in tool_arguments)
                 if not tool or not schema or name not in tool_arguments:
                     output = 'This tool is unavailable for the current conversation.'
                 else:

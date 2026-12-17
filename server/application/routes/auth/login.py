@@ -24,13 +24,14 @@ from server.application.services.auths.utils import (
     send_email,
     hash_code,
     generate_code,
-    log_user_out
+    log_user_out,
+    verification_email_submit_url
 )
 from server.config.database import (
     CacheDatabase, 
     CacheValueType
 )
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Annotated
 from datetime import datetime, timezone
@@ -55,7 +56,7 @@ async def user_login(user_info:UserLogin,
         existing_user_query = await session_db.execute(select(Users).where(and_(
             Users.username == user_info.username,
             Users.email == str(user_info.email)
-        )))
+        )).with_for_update(key_share=True))
         existing_user = existing_user_query.scalar_one_or_none()
     except Exception:
         raise HTTPException(
@@ -90,6 +91,8 @@ async def user_login(user_info:UserLogin,
 
     #staging/flushing verification object 
     try:
+        # A new login code supersedes any earlier challenge for this user.
+        await session_db.execute(delete(Verifications).where(Verifications.user_id == existing_user.id))
         session_db.add(user_verification)
         await session_db.flush()
     except Exception:
@@ -100,11 +103,10 @@ async def user_login(user_info:UserLogin,
         )
 
     #email engine data 
-    EMAIL_ENGINE_ID = email_engine_info.get('email_engine_id')
     EMAIL_ENGINE_ACCESS_TOKEN = email_engine_info.get('email_engine_access_token')
 
     #params for the email engine API
-    URL = f'https://emailengine.example.com/v1/account/{EMAIL_ENGINE_ID}/submit'
+    URL = verification_email_submit_url(email_engine_info)
     headers = {
         'Content-Type':'application/json',
         'Authorization':f'Bearer {EMAIL_ENGINE_ACCESS_TOKEN}'
@@ -132,6 +134,7 @@ async def user_login(user_info:UserLogin,
             http_client=http_client
         )
     except ClientError as error:
+        await session_db.rollback()
         raise HTTPException(
             status_code=500,
             detail=str(error)

@@ -1,4 +1,5 @@
 #File to configure the server databases 
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     create_async_engine,
@@ -19,9 +20,10 @@ class RelationalDatabase:
     def __init__(self, 
                  uri:str):
         #engine to connect to uri string
-        self.async_engine = create_async_engine(
-            url=uri
-        )
+        url = make_url(uri)
+        if url.drivername == 'postgresql':
+            url = url.set(drivername='postgresql+asyncpg')
+        self.async_engine = create_async_engine(url=url)
 
         #binds engine to the session maker
         self.async_session = async_sessionmaker(
@@ -93,6 +95,23 @@ class CacheDatabase:
             return cache_value #returns value from cache 
         except RedisError as error:
             raise error
+
+    async def consume(self, cache_key:str):
+        return await self.cache_db.getdel(cache_key)
+
+    async def insert_once(self, key:str, value:str, value_type:CacheValueType) -> bool:
+        return bool(await self.cache_db.set(key, value, ex=self.get_exp_time(value_type), nx=True))
+
+    async def insert_unique_list_item(self, cache_key:str, item_key:str, value:str,
+                                      value_type:CacheValueType) -> bool:
+        # Write the deduplication key and list entry together.
+        script = """
+            if not redis.call('SET', KEYS[2], '1', 'EX', ARGV[2], 'NX') then return 0 end
+            redis.call('RPUSH', KEYS[1], ARGV[1])
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            return 1
+        """
+        return bool(await self.cache_db.eval(script, 2, cache_key, item_key, value, self.get_exp_time(value_type)))
 
     #appending an item -> Redis creates the list on the first push
     async def insert_list_item(self, cache_key:str, value:str, value_type:CacheValueType | None=None):

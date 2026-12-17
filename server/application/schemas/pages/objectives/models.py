@@ -1,5 +1,6 @@
 #File for the schemas for the objectives page
 from pydantic import BaseModel, EmailStr, RootModel, field_validator
+from uuid import UUID
 
 """Schemas for the objectives page"""
 #Schema for an ongoing objective
@@ -10,6 +11,8 @@ class OngoingObjectives(BaseModel):
     created_at:str
     current_progress:str | None=None
     last_progress_time:str
+    status:str='ACTIVE'
+    contact:str | None=None
 
 #Schema for the user's active and completed objective counts
 class UserObjectives(BaseModel):
@@ -27,6 +30,7 @@ class ObjectivesPageInfo(BaseModel):
 class ObjectiveProgress(BaseModel):
     name:str
     progress:str
+    created_at:str | None=None
 
 #Schema -> returns the details for a specific objective
 class ObjectivePageInfo(BaseModel):
@@ -36,6 +40,10 @@ class ObjectivePageInfo(BaseModel):
     communication_channel:str #email address the agent uses for the objective
     conversation_channel:list[str] #email addresses of the people the agent is communicating with
     progress:list[ObjectiveProgress]
+    status:str='ACTIVE'
+    assigned_at:str | None=None
+    required_confirmations:list[str]=[]
+    conversation_thread_id:UUID | None=None
 
 #Schema -> returns the result of canceling or handing back an objective
 class ObjectiveActionResponse(RootModel[str]):

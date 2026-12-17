@@ -33,6 +33,7 @@ import hashlib
 import uuid 
 from typing import Annotated
 from datetime import datetime, timezone
+from urllib.parse import quote
 import json
 
 """Helper functions -> functions designed for specific task"""
@@ -41,6 +42,14 @@ def generate_code(length:int=6):
     code = ''.join(random.choices(string.digits, k=length))
 
     return code #returns 6 digit code 
+
+def verification_email_submit_url(email_engine_info:dict) -> str:
+    base_url = email_engine_info.get('email_engine_url')
+    account_id = email_engine_info.get('email_engine_id')
+    if not base_url or not account_id:
+        raise HTTPException(status_code=503, detail='Verification email is not configured.')
+    return f'{base_url.rstrip("/")}/v1/account/{quote(str(account_id), safe="")}/submit'
+
 
 #sends email
 async def send_email(url:str,
@@ -132,7 +141,7 @@ async def verify_user_verification(credentials:Annotated[HTTPAuthorizationCreden
     try:
         user_verification_query = await session_db.execute(select(Verifications).where(
             Verifications.id == verification_id
-        ))
+        ).with_for_update())
         user_verification = user_verification_query.scalar_one_or_none() #returns None or -> verification found 
     except Exception:
         raise HTTPException(

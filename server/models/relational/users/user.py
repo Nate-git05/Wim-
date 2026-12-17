@@ -28,7 +28,7 @@ class Users(Base):
 
     #queryable attributes 
     email:Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
-    username:Mapped[str | None] = mapped_column(String, nullable=False, unique=True, index=True)
+    username:Mapped[str | None] = mapped_column(String, nullable=True, unique=True, index=True)
 
     #audit attributes 
     created_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -1,12 +1,14 @@
 #File for the worker for the agent to ask the user for confirmation
 from server.config.database import CacheDatabase, CacheValueType, InterventionQueues
 from server.models.document.conversations.conversation_thread import ThreadMessage
-from server.models.graph.channels.emails.email_channel import EmailChannel
+from server.models.document.intervene.intervene import Intervene
+from server.application.services.webhooks.event_log import log_mail
 from server.models.relational.delegations.tickets import Ticket, TicketState
 from server.models.relational.delegations.objectives import Objective, ObjectiveState
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from uuid import UUID, uuid4
+from pymongo.errors import DuplicateKeyError
+from uuid import UUID, uuid4, uuid5
 from datetime import datetime, timezone
 import json
 
@@ -14,31 +16,55 @@ import json
 def intervention_cache_key(user_id:UUID) -> str:
     return f'intervention:cache:{user_id}'
 
+
+async def cached_requests(cache:CacheDatabase, user_id:UUID) -> list[tuple[str, dict]]:
+    requests = []
+    for raw in await cache.retrieve_list(intervention_cache_key(user_id)):
+        try:
+            item = json.loads(raw)
+            if isinstance(item, dict) and item.get('id') and item.get('created_at'):
+                requests.append((raw, item))
+        except (TypeError, ValueError):
+            continue
+    return requests
+
+
+async def record_intervention_response(cache:CacheDatabase, user_id:UUID, thread,
+                                       raw:str | None, item:dict, decision:str, response:str) -> bool:
+    record = Intervene(
+        id=UUID(item['id']), conversation_thread_id=thread.id, thread_id=thread.thread_id,
+        summary=item['summary'], confirmation_question=item['confirmation_question'],
+        message_to=item['message_to'], message_from=item['message_from'],
+        created_at=datetime.fromisoformat(item['created_at']), replied_at=datetime.now(timezone.utc),
+        decision=decision, response=response
+    )
+    try:
+        await record.insert()
+    except DuplicateKeyError:
+        return False
+    if raw is None:
+        return True
+    try:
+        await cache.remove_list_item(intervention_cache_key(user_id), raw)
+    except Exception as error:
+        log_mail('mail.approval.cache_cleanup_failed', failed=True, intervention_id=item['id'],
+                 error=type(error).__name__)
+    return True
+
+
+def is_agentmail_intervention(item:dict) -> bool:
+    return (item.get('resume') or {}).get('provider') == 'agentmail'
+
 """Defined workers for the agent to queue a user intervention"""
-#Worker -> follows the email channel ownership relationship to the user
-async def retrieve_intervention_user_id(email_address:str) -> UUID:
-    email_channel = await EmailChannel.nodes.get(email_address=email_address)
-    owners = await email_channel.user_channel.all()
-    if len(owners) != 1:
-        raise LookupError('Unable to resolve a single user for the email channel.')
-
-    return UUID(str(owners[0].user_id)) #returns the users unique id
-
-#Worker -> builds the pending intervention for the waiting consumer
-async def queue_intervention(intervention_queues:InterventionQueues,
-                             cache_db:CacheDatabase,
-                             user_id:UUID,
-                             conversation_thread_id:UUID,
-                             thread_id:str,
-                             message_to:str,
-                             message_from:str,
-                             summary:str,
-                             confirmation_question:str) -> str:
+#Worker -> builds the request shared by email and Inbox delivery
+def build_intervention(conversation_thread_id:UUID, thread_id:str, message_to:str, message_from:str,
+                       summary:str, confirmation_question:str, resume:dict | None=None) -> dict:
     #check if summary and confirmation question were passed 
     if not summary.strip() or not confirmation_question.strip():
         raise ValueError('A summary and confirmation question are required.')
 
-    intervention_id = str(uuid4())
+    message_id = (resume or {}).get('message_id')
+    intervention_id = str(uuid5(conversation_thread_id, f'intervention:{message_id}') if message_id else uuid4())
     payload = {
         'id':intervention_id,
         'conversation_thread_id':str(conversation_thread_id),
@@ -50,13 +76,29 @@ async def queue_intervention(intervention_queues:InterventionQueues,
         'created_at':datetime.now(timezone.utc).isoformat(),
         'replied_at':None
     }
-    await cache_db.insert_list_item(
-        cache_key=intervention_cache_key(user_id),
-        value=json.dumps(payload),
-        value_type=CacheValueType.INTERVENTION
-    )
-    await intervention_queues.get_queue(user_id).insert(payload)
+    if resume:
+        payload['resume'] = resume
+    return payload
 
+
+#Worker -> queues an Inbox notification for a connected account
+async def queue_intervention(intervention_queues:InterventionQueues, cache_db:CacheDatabase,
+                             user_id:UUID, conversation_thread_id:UUID, thread_id:str,
+                             message_to:str, message_from:str, summary:str,
+                             confirmation_question:str, resume:dict | None=None) -> str:
+    payload = build_intervention(conversation_thread_id, thread_id, message_to, message_from,
+                                 summary, confirmation_question, resume)
+    intervention_id = payload['id']
+    key = intervention_cache_key(user_id)
+    if (resume or {}).get('message_id'):
+        inserted = await cache_db.insert_unique_list_item(
+            key, f'{key}:{intervention_id}', json.dumps(payload), CacheValueType.INTERVENTION
+        )
+    else:
+        await cache_db.insert_list_item(cache_key=key, value=json.dumps(payload), value_type=CacheValueType.INTERVENTION)
+        inserted = True
+    if inserted:
+        await intervention_queues.get_queue(user_id).insert(payload)
     return intervention_id
 
 #Worker -> retrieves the owned delegation and saves its outcome

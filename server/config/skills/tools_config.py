@@ -1,18 +1,22 @@
 #File for configuring the application tools in memory 
 from aiohttp import ClientSession
 from agentmail import AgentMail
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker
 )
+from server.models.relational.agent.agent_address import AgentAddress
+from server.models.relational.users.user import Users
 from server.models.relational.delegations.objectives import Objective
 from server.models.relational.conversations.conversation_thread import ConversationThread
 from server.models.relational.delegations.tickets import Ticket
 from server.application.agent.tools.definitions.progress_update import save_conversation_progress
+from server.application.services.webhooks.agentmail_approval import approval_key
+from server.application.services.webhooks.event_log import log_mail
 from server.config.database import CacheDatabase, CacheValueType, InterventionQueues
 from server.application.agent.tools.definitions.email.intervene_user import (
-    retrieve_intervention_user_id,
+    build_intervention,
     queue_intervention,
     queue_completion,
     complete_delegation
@@ -98,9 +102,12 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 http_client=http_client
             )
         except Exception as error:
+            log_mail('mail.outbound.failed', failed=True, provider='email_engine', action='reply',
+                     thread_id=context.thread_id, error=type(error).__name__)
             return str(error) or 'Unable to process the email reply.'
 
         delivery = {'status':'queued', 'queue_id':response.get('queueId') if isinstance(response, dict) else None}
+        log_mail('mail.outbound.queued', provider='email_engine', action='reply', thread_id=context.thread_id)
         outbound_id = response.get('messageId') if isinstance(response, dict) else None
         if context.thread_id.startswith('ticket-email:') and isinstance(outbound_id, str) and outbound_id:
             try:
@@ -139,6 +146,7 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                              user_id:UUID,
                              message_id:str,
                              agent_mail_inbox_id:str,
+                             idempotency_key:str | None=None,
                              progress_summary:str | None=None,
                              progress_name:str | None=None) -> str:
         try:
@@ -159,11 +167,15 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 agent_mail_client=agent_mail_client,
                 inbox_id=agent_mail_inbox_id,
                 message_id=message_id,
-                reply_text=reply_text
+                reply_text=reply_text,
+                **({'idempotency_key':idempotency_key} if idempotency_key else {})
             )
         except Exception as error:
+            log_mail('mail.outbound.failed', failed=True, provider='agentmail', action='reply',
+                     thread_id=context.thread_id, error=type(error).__name__)
             return str(error) or 'Unable to process the AgentMail reply.'
 
+        log_mail('mail.outbound.sent', provider='agentmail', action='reply', thread_id=response.thread_id)
         try:
             #storing the incoming message and the reply
             await create_thread_document(
@@ -222,8 +234,11 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 message_id=message_id
             )
         except Exception as error:
+            log_mail('mail.outbound.failed', failed=True, provider='email_engine', action='initiate',
+                     error=type(error).__name__)
             return f'Unable to confirm submission. Do not resend automatically: {error}'
 
+        log_mail('mail.outbound.queued', provider='email_engine', action='initiate', objective_id=objective['id'])
         return json.dumps({'status':'queued', 'message_id':message_id, 'queue_id':response.get('queueId')})
 
     #tool wrapper -> starts a conversation from the agent's AgentMail inbox
@@ -246,11 +261,16 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                 inbox_id=objective['sender'],
                 recipient_address=objective['recipients'],
                 subject=subject,
-                email_text=email_text
+                email_text=email_text,
+                idempotency_key=objective['id']
             )
         except Exception as error:
+            log_mail('mail.outbound.failed', failed=True, provider='agentmail', action='initiate',
+                     error=type(error).__name__)
             return str(error) or 'Unable to initiate the email through AgentMail.'
 
+        log_mail('mail.outbound.sent', provider='agentmail', action='initiate',
+                 objective_id=objective['id'], thread_id=response.thread_id)
         try:
             async with session_factory() as session_db, session_db.begin():
                 await save_sent_objective(
@@ -259,6 +279,8 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                     connected_email=False
                 )
         except Exception as error:
+            log_mail('mail.outbound.persistence_failed', failed=True, provider='agentmail',
+                     action='initiate', thread_id=response.thread_id, error=type(error).__name__)
             return f'AgentMail sent the email. Do not send it again. Saving the conversation failed: {error}'
 
         return json.dumps({'status':'sent', 'message_id':response.message_id, 'thread_id':response.thread_id})
@@ -270,42 +292,94 @@ async def configure_tools(session_factory:async_sessionmaker[AsyncSession],
                               user_id:UUID,
                               user_address:str,
                               agent_address:str,
+                              via_agentmail:bool=False,
+                              source:ContextInput | None=None,
+                              message_id:str | None=None,
+                              email_engine_account_id:str | None=None,
                               progress_summary:str | None=None,
                               progress_name:str | None=None) -> str:
         try:
             if not context.thread_id:
                 return 'A conversation thread ID is required to request confirmation.'
 
-            #following the agent address to the user who owns it
-            owner_id = await retrieve_intervention_user_id(agent_address)
-            if owner_id != user_id:
-                return 'The agent address does not belong to the delegating user.'
-
-            #retrieving the SQL thread for the delegating user
+            #Use the persisted thread to authorize the owner and select the delivery channel.
             async with session_factory() as session_db:
-                conversation = json.loads(await retrieve_conversation_object_id(
-                    session_db=session_db,
-                    thread_id=context.thread_id,
-                    user_id=owner_id
-                ))
+                query = await session_db.execute(
+                    select(ConversationThread, Users.email)
+                    .join(Users, Users.id == ConversationThread.user_id)
+                    .join(AgentAddress, AgentAddress.id == ConversationThread.agent_address_id)
+                    .where(ConversationThread.thread_id == context.thread_id,
+                           ConversationThread.user_id == user_id,
+                           AgentAddress.user_id == user_id,
+                           AgentAddress.agent_inbox_id == agent_address)
+                )
+                owned = query.one_or_none()
+            if not owned or not source or not message_id:
+                return 'The owned conversation and original message are required to request confirmation.'
+            thread, registered_email = owned
+            is_agentmail = thread.user_address_id is None
+            if is_agentmail != via_agentmail:
+                return 'The intervention channel does not match the conversation.'
 
-            intervention_id = await queue_intervention(
-                intervention_queues=intervention_queues,
-                cache_db=cache_db,
-                user_id=owner_id,
-                conversation_thread_id=UUID(conversation['conversation_thread_id']),
-                thread_id=context.thread_id,
-                message_to=user_address,
-                message_from=agent_address,
-                summary=summary,
-                confirmation_question=confirmation_question
-            )
+            if is_agentmail:
+                resume = {'provider':'agentmail', 'source':source.model_dump(),
+                          'source_email':source.current_email, 'message_id':message_id,
+                          'sender':context.other_channel}
+                item = build_intervention(thread.id, thread.thread_id, registered_email,
+                                          agent_address, summary, confirmation_question, resume)
+                intervention_id = item['id']
+                if not agent_mail_client:
+                    return 'AgentMail is not available for the approval email.'
+                try:
+                    response = await send_initial_email(
+                        agent_mail_client=agent_mail_client,
+                        inbox_id=agent_address,
+                        recipient_address=registered_email,
+                        subject=f'Wim needs your confirmation [{intervention_id[:8]}]',
+                        email_text=f'{summary.strip()}\n\n{confirmation_question.strip()}',
+                        idempotency_key=intervention_id
+                    )
+                    log_mail('mail.outbound.sent', provider='agentmail', action='approval',
+                             thread_id=response.thread_id, intervention_id=intervention_id)
+                    await cache_db.insert_once(
+                        approval_key(agent_address, response.thread_id),
+                        json.dumps({
+                            **resume, 'thread_id':thread.thread_id, 'summary':summary,
+                            'question':confirmation_question, 'intervention_id':intervention_id,
+                            'intervention':item, 'approval_message_id':response.message_id
+                        }),
+                        CacheValueType.INTERVENTION
+                    )
+                except Exception as error:
+                    log_mail('mail.approval.delivery_failed', failed=True, provider='agentmail',
+                             intervention_id=intervention_id, error=type(error).__name__)
+                    return json.dumps({'status':'unconfirmed', 'intervention_id':intervention_id})
+                result = {'status':'sent', 'intervention_id':intervention_id}
+            else:
+                if str(thread.user_address_id) != email_engine_account_id:
+                    return 'The connected mailbox does not match the conversation.'
+                resume = {'provider':'email_engine', 'source':source.model_dump(), 'message_id':message_id,
+                          'account_id':email_engine_account_id, 'sender':context.other_channel}
+                intervention_id = await queue_intervention(
+                    intervention_queues=intervention_queues,
+                    cache_db=cache_db,
+                    user_id=user_id,
+                    conversation_thread_id=thread.id,
+                    thread_id=thread.thread_id,
+                    message_to=user_address,
+                    message_from=agent_address,
+                    summary=summary,
+                    confirmation_question=confirmation_question,
+                    resume=resume
+                )
+                result = {'status':'queued', 'intervention_id':intervention_id}
+                log_mail('mail.approval.queued', thread_id=thread.thread_id, intervention_id=intervention_id)
         except Exception as error:
-            return str(error) or 'Unable to queue the intervention.'
+            return str(error) or 'Unable to send the confirmation question.'
 
         return await finish_tool(
-            {'status':'queued', 'intervention_id':intervention_id},
-            conversation['conversation_thread_id'],
+            result,
+            thread.id,
             progress_summary,
             progress_name
         )

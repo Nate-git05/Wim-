@@ -23,7 +23,8 @@ from server.application.services.auths.utils import (
     verify_user_verification, 
     generate_code,
     hash_code,
-    send_email
+    send_email,
+    verification_email_submit_url
 )
 from server.application.schemas.auth.onboard.verify import (
     UserVerification,
@@ -69,11 +70,10 @@ async def verify_user_code(user_info:UserVerification,
             )
 
             #email engine data 
-            EMAIL_ENGINE_ID = email_engine_info.get('email_engine_id')
             EMAIL_ENGINE_ACCESS_TOKEN = email_engine_info.get('email_engine_access_token')
 
             #params for the email engine API 
-            URL = f'https://emailengine.example.com/v1/account/{EMAIL_ENGINE_ID}/submit'
+            URL = verification_email_submit_url(email_engine_info)
             headers = {
                 'Content-Type':'application/json',
                 'Authorization':f'Bearer {EMAIL_ENGINE_ACCESS_TOKEN}'
@@ -87,7 +87,7 @@ async def verify_user_code(user_info:UserVerification,
                         }
                     ],
                     'subject':'Your new Wim verification code',
-                    'text':email_template.get('email_html').format(verification_code=new_user_code),
+                    'text':email_template.get('email_text').format(verification_code=new_user_code),
                     'html':email_template.get('email_html').format(verification_code=new_user_code)
                 }
             )
@@ -187,17 +187,18 @@ async def verify_user_code(user_info:UserVerification,
 
     #staging/commiting session 
     try:
-        verification.updated_at = datetime.now(timezone.utc) #last update for the verification 
         session_db.add(user_authentication)
+        await session_db.delete(verification)
 
-        #defining users channel node -> Neo4j
-        user_channel = Channels(
-            user_id=verification.user_id,
-            name=verification.name,
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc)
-        )
-        await user_channel.save() #saving node to neo4j
+        # Create the graph channel during signup. Returning users already own one.
+        if verification_state == VerificationState.SIGNUP:
+            user_channel = Channels(
+                user_id=verification.user_id,
+                name=verification.name,
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc)
+            )
+            await user_channel.save()
 
         await session_db.commit()
     except Exception:
@@ -231,11 +232,10 @@ async def update_verification_code(info_dict:Annotated[dict, Depends(verify_user
     )
 
     #email engine attributes 
-    EMAIL_ENGINE_ID = email_engine_info.get('email_engine_id')
     EMAIL_ENGINE_ACCESS_TOKEN = email_engine_info.get('email_engine_access_token')
 
     #sending email -> email engine API 
-    URL = f'https://emailengine.example.com/v1/account/{EMAIL_ENGINE_ID}/submit'
+    URL = verification_email_submit_url(email_engine_info)
     headers = {
         'Content-Type':'application/json',
         'Authorization':f'Bearer {EMAIL_ENGINE_ACCESS_TOKEN}'

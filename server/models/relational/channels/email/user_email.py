@@ -29,11 +29,11 @@ class UserEmail(Base):
     #relationship attributes
     user_id:Mapped[UUID] = mapped_column(ForeignKey('users.id'), nullable=False, index=True)
 
-    #OAuth2 attributes
-    access_token:Mapped[str] = mapped_column(String, nullable=False)
+    # Legacy OAuth2 attributes. EmailEngine manages credentials for hosted connections.
+    access_token:Mapped[str | None] = mapped_column(String, nullable=True)
     refresh_token:Mapped[str | None] = mapped_column(String, nullable=True)
 
     #audit attributes
     connected_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    expires_at:Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at:Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     refreshed_at:Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -206,6 +206,19 @@ async def check_recipients_in_graph(recipients:list[dict] | list[str] | None,
         checked_addresses.add(email_address.casefold())
 
 #helper -> check if organization is in graph
+async def get_or_create_organization(domain:str) -> Organization:
+    organization = await Organization.nodes.get_or_none(domain=domain)
+    if organization is None:
+        organization = Organization(
+            domain=domain,
+            domain_name=domain.split('.')[0],
+            validated=False,
+            created_at=datetime.now(timezone.utc)
+        )
+        await organization.save()
+    return organization
+
+
 async def check_if_org_in_graph(organization_address:str,
                                 address_node:EmailChannel,
                                 user_address:str):
@@ -218,19 +231,7 @@ async def check_if_org_in_graph(organization_address:str,
 
         #checking if org is in graph 
         org_domain = organization_address.rsplit('@', 1)[1].lower()
-        organization_node = await Organization.nodes.get_or_none(
-            domain=org_domain
-        )
-
-        if not organization_node:
-            org_name = org_domain.split('.')[0] #name of the org
-            organization_node = Organization(
-                domain=org_domain,
-                domain_name=org_name,
-                validated=False,
-                created_at=datetime.now(timezone.utc)
-            )
-            await organization_node.save()
+        organization_node = await get_or_create_organization(org_domain)
 
         #relationship mapping -> contacted and emails under
         if not await organization_node.contacted_emails.is_connected(address_channel):

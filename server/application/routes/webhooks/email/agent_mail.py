@@ -31,6 +31,9 @@ from server.config.database import (
 )
 from server.models.relational.conversations.conversation_thread import ConversationThread
 from server.application.services.webhooks.delegation_utils import retrieve_active_delegation
+from server.application.services.webhooks.agentmail_approval import resume_agentmail_approval
+from server.application.services.webhooks.event_log import log_mail
+from server.application.services.calendar.google_calendar import calendar_tool_arguments
 from server.models.relational.agent.agent_address import (
     AgentAddress,
     AddressState
@@ -77,9 +80,13 @@ async def agent_mail_recieved(
 ):
     #check if event was already sent 
     if not message_response:
+        log_mail('mail.inbound.skipped', provider='agentmail', reason='duplicate_or_unsupported')
         return DuplicateMessageResponse(
             response='This email event has already been processed.'
         )
+
+    message = message_response.message if isinstance(message_response, MessageReceivedEvent) else message_response
+    log_mail('mail.inbound.received', provider='agentmail', thread_id=message.thread_id)
 
     #getting agent inbox
     try:
@@ -113,6 +120,8 @@ async def agent_mail_recieved(
         agent_address = agent_address_query.scalar_one_or_none()
 
         if agent_address is None:
+            log_mail('mail.inbound.blocked', failed=True, provider='agentmail',
+                     thread_id=message.thread_id, user_id=user_id, reason='no_active_agent_address')
             raise LookupError('No active agent address is configured for this inbox.')
 
         #check if address was queried 
@@ -125,6 +134,8 @@ async def agent_mail_recieved(
 
             #check if policy was found 
             if not accepting_policy:
+                log_mail('mail.inbound.blocked', failed=True, provider='agentmail',
+                         thread_id=message.thread_id, user_id=user_id, reason='no_accepting_policy')
                 raise Exception('No accepting policy is configured for this agent address.')
     except ValueError:
         raise HTTPException(
@@ -136,6 +147,20 @@ async def agent_mail_recieved(
             status_code=500, 
             detail='Unable to load the agent address and accepting policy.'
         )
+
+    #handling owner approval replies before interpreting them as outside correspondence
+    if message.thread_id and message.message_id:
+        approval_result = await resume_agentmail_approval(
+            message, agent_address, session_db, cache_db, agent_mail_client, reasoning_agent
+        )
+        if approval_result:
+            log_mail('mail.inbound.approval', provider='agentmail', thread_id=message.thread_id, outcome=approval_result)
+            await cache_db.insert(
+                key=cache_key_recieved(message.message_id),
+                value=json.dumps({'response':approval_result}),
+                value_type=CacheValueType.WEBHOOK_EVENT
+            )
+            return DuplicateMessageResponse(response=approval_result)
 
     #building up the message for the context agent
     if isinstance(message_response, MessageReceivedEvent):
@@ -161,6 +186,9 @@ async def agent_mail_recieved(
 
     #running the context and reasoning agents
     try:
+        scheduling_tools = await calendar_tool_arguments(session_db, user_id, current_email['thread_id'])
+        if scheduling_tools:
+            context_message = context_message.model_copy(update={'calendar_connected':True})
         agent_context = await triage_agent.create_run_context_agent(
             message=context_message,
             agent_type=AgentType.CONTEXT,
@@ -201,8 +229,12 @@ async def agent_mail_recieved(
 
         #check if policy was queried 
         if not responding_policy:
+            log_mail('mail.inbound.blocked', failed=True, provider='agentmail',
+                     thread_id=current_email['thread_id'], user_id=user_id, reason='no_responding_policy')
             raise Exception('No responding policy is configured for this agent address.')
 
+        log_mail('mail.inbound.triaged', provider='agentmail', thread_id=current_email['thread_id'],
+                 response_needed=conversation_context.response_needed, confirmation=conversation_context.confirmation)
         if conversation_context.response_needed or conversation_context.confirmation:
             #AgentMail uses the standing policy and any active objective for this thread
             thread_query = await session_db.execute(select(ConversationThread).where(
@@ -217,11 +249,13 @@ async def agent_mail_recieved(
 
             #binding the conversation and keeping confirmation ahead of any reply
             conversation_context = conversation_context.model_copy(update={
+                'thread_id':current_email['thread_id'],
                 'user_channel':agent_address.agent_inbox_id,
                 'other_channel':sender_address
             })
             tool_arguments = {}
             if not conversation_context.confirmation:
+                tool_arguments.update(scheduling_tools)
                 tool_arguments['reply_to_agentmail_email'] = {
                     'context':conversation_context,
                     'source':context_message,
@@ -242,7 +276,10 @@ async def agent_mail_recieved(
                     'context':conversation_context,
                     'user_id':user_id,
                     'user_address':user_email,
-                    'agent_address':agent_address.agent_inbox_id
+                    'agent_address':agent_address.agent_inbox_id,
+                    'via_agentmail':True,
+                    'source':context_message,
+                    'message_id':current_email['message_id']
                 }
 
             agent_message = AgentMessage(
@@ -269,7 +306,9 @@ async def agent_mail_recieved(
         return DuplicateMessageResponse(response='AgentMail message processed.')
     except HTTPException:
         raise
-    except Exception:
+    except Exception as error:
+        log_mail('mail.inbound.failed', failed=True, provider='agentmail',
+                 thread_id=current_email.get('thread_id'), error=type(error).__name__)
         raise HTTPException(
             status_code=500,
             detail='Unable to process the incoming AgentMail message.'
@@ -283,12 +322,15 @@ async def agentmail_webhook_events(
 ):
     #check if the message was already sent 
     if not message_response:
+        log_mail('mail.delivery.skipped', provider='agentmail', reason='duplicate_or_unsupported')
         return DuplicateMessageResponse(
             response='This AgentMail delivery event was already processed or does not require handling.'
         )
 
     #check instance of object
     if isinstance(message_response, MessageRejectedEvent):
+        log_mail('mail.delivery.failed', failed=True, provider='agentmail', provider_event='message.rejected',
+                 event_id=message_response.event_id)
         cache_key = cache_key_events(
             event_type=WebhookEvents.REJECTED,
             event_id=message_response.event_id

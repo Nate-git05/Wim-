@@ -4,9 +4,15 @@ from fastapi import Depends
 from server.application.routes.auth.onboard.signup import auth_router
 from server.dependency.dependencies import (
     get_relational_database,
+    get_agent_skills,
     get_agentmail_client,
-    get_default_domain
+    get_default_domain,
+    get_triage_agent
 )
+from server.application.agent.triage_agent import AgentType, PolicyAgentMessage, PolicyProposal, TriageAgent
+from server.application.schemas.pages.profile.models import MailboxPolicyPrompts
+from server.models.relational.policies.email.accepting_policy import EmailAcceptingPolicy
+from server.models.relational.policies.email.responding_policy import EmailRespondingPolicy
 from server.models.relational.users.user import Users
 from server.models.relational.agent.agent_address import (
     AgentAddress,
@@ -25,8 +31,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Annotated
 from datetime import datetime, timezone
+from logging import getLogger
 from agentmail import AgentMail
+from agentmail.core.api_error import ApiError
 from agentmail.inboxes import CreateInboxRequest
+
+logger = getLogger(__name__)
 
 """Route for the user to configure username/agent address"""
 @auth_router.post('/setup', response_model=SetupResponse)
@@ -85,9 +95,29 @@ async def configure_username_address(user_info:UsernameSetup,
             'user_id':str(user.id),
         }
     )
-    agent_inbox = agent_mail_api.inboxes.create(
-        request=inbox_request
-    )
+    try:
+        agent_inbox = agent_mail_api.inboxes.get(
+            inbox_id=f'{user_info.username}@{DEFAULT_DOMAIN}'
+        )
+    except ApiError as error:
+        if error.status_code != 404:
+            await session_db.rollback()
+            raise HTTPException(status_code=502, detail='Unable to look up your agent inbox.') from error
+        try:
+            agent_inbox = agent_mail_api.inboxes.create(request=inbox_request)
+        except ApiError as creation_error:
+            await session_db.rollback()
+            body = creation_error.body if isinstance(creation_error.body, dict) else {}
+            if body.get('code') == 'resource_taken':
+                raise HTTPException(
+                    status_code=409,
+                    detail='That AgentMail address is already taken. Choose a different username.'
+                ) from creation_error
+            raise HTTPException(status_code=502, detail='Unable to create your agent inbox.') from creation_error
+    else:
+        if (agent_inbox.metadata or {}).get('user_id') != str(user.id):
+            await session_db.rollback()
+            raise HTTPException(status_code=409, detail='That agent inbox is already taken.')
 
     #background task -> user recieves email from agent address
 
@@ -116,11 +146,12 @@ async def configure_username_address(user_info:UsernameSetup,
             raise Exception('Unable to find the user channel for the agent email address.')
 
         #mapping relationship user channel -> agent address
+        await agent_address_channel.save()
         await user_channel.email.connect(agent_address_channel)
-        await agent_address_channel.save() #saves node neo4j
 
         await session_db.commit() #commiting SQL transaction
-    except Exception:
+    except Exception as error:
+        logger.error('Account setup failed while saving the agent address (%s).', type(error).__name__)
         await session_db.rollback()
         raise HTTPException(
             status_code=500,
@@ -131,3 +162,83 @@ async def configure_username_address(user_info:UsernameSetup,
     return SetupResponse(
         response=f'{user.first_name}, your username has been created successfully.'
     )
+
+
+"""Route for the user to configure the policies for their agent address"""
+@auth_router.put('/setup/policies', response_model=PolicyProposal)
+async def configure_agent_policies(
+    prompts:MailboxPolicyPrompts,
+    user:Annotated[Users, Depends(authenticate_user_session)],
+    session_db:Annotated[AsyncSession, Depends(get_relational_database)],
+    triage_agent:Annotated[TriageAgent, Depends(get_triage_agent)],
+    skills:Annotated[dict, Depends(get_agent_skills)]
+) -> PolicyProposal:
+    #retrieving the agent address owned by the authenticated user
+    user_id = user.id
+    address_query = select(AgentAddress).where(
+        AgentAddress.user_id == user_id,
+        AgentAddress.address_state == AddressState.ACTIVE,
+        AgentAddress.agent_inbox_id.is_not(None)
+    )
+    try:
+        if not await session_db.scalar(address_query):
+            raise HTTPException(status_code=409, detail='Set up your agent address before configuring policies.')
+    finally:
+        await session_db.rollback()
+
+    #generating the accepting and responding policies from the user's prompts
+    try:
+        proposal = await triage_agent.create_run_policy_agent(
+            policy_message=PolicyAgentMessage(
+                accepting_preferences=prompts.accepting_prompt,
+                responding_preference=prompts.responding_prompt
+            ),
+            agent_type=AgentType.POLICY,
+            skills_dict=skills
+        )
+    except Exception as error:
+        logger.error('Agent policy generation failed (%s).', type(error).__name__)
+        raise HTTPException(status_code=502, detail='Unable to generate your agent policies. Please try again.') from error
+
+    #locking the agent address while saving both policies in one transaction
+    try:
+        agent_address = await session_db.scalar(address_query.with_for_update())
+        if not agent_address:
+            raise HTTPException(status_code=409, detail='Set up your agent address before configuring policies.')
+
+        accepting = await session_db.scalar(select(EmailAcceptingPolicy).where(
+            EmailAcceptingPolicy.agent_address_id == agent_address.id,
+            EmailAcceptingPolicy.user_id == user_id
+        ))
+        responding = await session_db.scalar(select(EmailRespondingPolicy).where(
+            EmailRespondingPolicy.agent_id_address == agent_address.id,
+            EmailRespondingPolicy.user_id == user_id
+        ))
+        now = datetime.now(timezone.utc)
+        if not accepting:
+            accepting = EmailAcceptingPolicy(
+                user_id=user_id, agent_address_id=agent_address.id,
+                policy_address=agent_address.agent_inbox_id, created_at=now
+            )
+            session_db.add(accepting)
+        if not responding:
+            responding = EmailRespondingPolicy(
+                user_id=user_id, agent_id_address=agent_address.id, created_at=now
+            )
+            session_db.add(responding)
+
+        for policy, generated in ((accepting, proposal.accepting_policy), (responding, proposal.responding_policy)):
+            policy.name = generated.name
+            policy.description = generated.description
+            policy.instructions = generated.instructions
+            policy.updated_at = now
+        await session_db.commit()
+    except HTTPException:
+        await session_db.rollback()
+        raise
+    except Exception as error:
+        await session_db.rollback()
+        logger.error('Saving agent policies failed (%s).', type(error).__name__)
+        raise HTTPException(status_code=500, detail='Unable to save your agent policies. Please try again.') from error
+
+    return proposal

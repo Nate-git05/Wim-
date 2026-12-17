@@ -1,1 +1,5 @@
 /config/tests/
+/docker/.env.emailengine.local
+/logs/
+
+/config/yaml_files/dev.local.yaml

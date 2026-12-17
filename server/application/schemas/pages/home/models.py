@@ -13,6 +13,7 @@ class LatestActivity(BaseModel):
     activity_name:str
     activity_description:str
     activity_type:str
+    created_at:str | None=None
 
 #Schema -> returns home page info
 class HomePageInfo(BaseModel):

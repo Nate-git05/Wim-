@@ -26,7 +26,8 @@ from server.config.database import (
 from server.application.services.auths.utils import (
     send_email, 
     hash_code,
-    generate_code, 
+    generate_code,
+    verification_email_submit_url
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -98,12 +99,11 @@ async def user_signup(user_info:UserSignup,
         )
 
     #getting email engine data 
-    EMAIL_ENGINE_ID = email_engine_info.get('email_engine_id')
     EMAIL_ENGINE_ACCESS_TOKEN = email_engine_info.get('email_engine_access_token')
 
     try:
         #configuring email engine API params 
-        URL = f'https://emailengine.example.com/v1/account/{EMAIL_ENGINE_ID}/submit'
+        URL = verification_email_submit_url(email_engine_info)
         headers = {
             'Content-Type':'application/json',
             'Authorization':f'Bearer {EMAIL_ENGINE_ACCESS_TOKEN}'

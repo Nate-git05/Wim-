@@ -1,11 +1,11 @@
 #File for the Gemini tool schema for requesting user confirmation
 from .progress_schema import PROGRESS_NAME_PARAMETER, PROGRESS_SUMMARY_PARAMETER
 
-"""Tool declaration -> queue a question for the user in Wim"""
+"""Tool declaration -> ask the user for confirmation"""
 INTERVENE_EMAIL_SCHEMA = {
     'type':'function',
     'name':'intervene_email',
-    'description':'Ask the user in Wim for a decision or missing information before continuing the email conversation.',
+    'description':'Ask the user to make a decision or provide information only they can supply. Ask the sender directly for any details they can clarify.',
     'parameters':{
         'type':'object',
         'properties':{

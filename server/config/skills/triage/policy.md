@@ -23,4 +23,4 @@ Write standing instructions for the Reasoning Agent to use in Context, Ticket, a
 
 Return only a `PolicyProposal` with `accepting_policy` and `responding_policy`. Each contains a short `name`, a user-facing `description`, and detailed `instructions` written for the agent that will consume them.
 
-The policies are proposals for the user to review. Wim caches them for approval, then persists approved policies in PostgreSQL and associates them with the channel. The backend enforces permissions. Do not claim the proposals are active or take any action on the user's behalf.
+Wim saves the generated policies for the connected mailbox after the user submits their preferences. The backend enforces permissions. Return the policies without taking any action on the user's behalf.

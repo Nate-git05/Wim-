@@ -21,7 +21,8 @@ async def send_initial_email(agent_mail_client:AgentMail,
                              inbox_id:str,
                              recipient_address:str | list[str],
                              subject:str,
-                             email_text:str):
+                             email_text:str,
+                             idempotency_key:str | None=None):
     recipients = [recipient_address] if isinstance(recipient_address, str) else recipient_address
     if not recipients or not all(value.strip() for value in (inbox_id, subject, email_text, *recipients)):
         raise ValueError('An inbox, recipient, subject, and email text are required.')
@@ -32,7 +33,8 @@ async def send_initial_email(agent_mail_client:AgentMail,
         inbox_id=inbox_id,
         to=recipient_address,
         subject=subject,
-        text=email_text
+        text=email_text,
+        **({'idempotency_key':idempotency_key} if idempotency_key else {})
     )
 
 #Worker -> sends a new email from the user's connected inbox

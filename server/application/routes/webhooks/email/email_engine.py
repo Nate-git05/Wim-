@@ -22,6 +22,7 @@ from server.application.services.webhooks.email_engine_utils import (
 from server.application.schemas.webhooks.enums import EmailEngineWebhookEvents
 from server.application.schemas.webhooks.models import EmailEngineWebhookResponse
 from server.application.services.webhooks.delegation_utils import retrieve_active_delegation
+from server.application.services.webhooks.event_log import log_mail
 from server.config.database import CacheDatabase, CacheValueType
 from server.dependency.dependencies import (
     get_relational_database,
@@ -60,9 +61,12 @@ async def email_engine_received_webhook(
     reasoning_agent:Annotated[ReasoningAgent, Depends(retrieve_reasoning_agent)]
 ):
     if delivery is None:
+        log_mail('mail.inbound.skipped', provider='email_engine', reason='duplicate_or_unsupported')
         return EmailEngineWebhookResponse(response='EmailEngine received event already recorded.')
 
     payload, event_id = delivery
+    log_mail('mail.inbound.received', provider='email_engine', event_id=event_id,
+             provider_event='messageNew' if payload.get('event') == 'messageNew' else 'other')
     if payload.get('event') == 'messageNew' and not event_id:
         raise HTTPException(status_code=400, detail='The EmailEngine event ID is required.')
 
@@ -76,6 +80,7 @@ async def email_engine_received_webhook(
             value=json.dumps({'event_id':event_id, 'payload':payload}),
             value_type=CacheValueType.WEBHOOK_EVENT
         )
+    log_mail('mail.inbound.processed', provider='email_engine', event_id=event_id, outcome=response.response)
     return response
 
 
@@ -326,7 +331,10 @@ async def email_engine_received(
             'context':conversation_context,
             'user_id':user_email.user_id,
             'user_address':user_address,
-            'agent_address':agent_address.agent_inbox_id
+            'agent_address':agent_address.agent_inbox_id,
+            'source':context_message,
+            'message_id':message_id,
+            'email_engine_account_id':account_id
         }
 
     agent_message = AgentMessage(
@@ -350,6 +358,7 @@ async def email_engine_delivery_events(
     cache_db:Annotated[CacheDatabase, Depends(get_cache_db)]
 ):
     if delivery is None:
+        log_mail('mail.delivery.skipped', provider='email_engine', reason='duplicate_or_unsupported')
         return EmailEngineWebhookResponse(response='EmailEngine delivery event already recorded.')
 
     payload, event_id = delivery
@@ -364,6 +373,9 @@ async def email_engine_delivery_events(
     account_id = payload.get('account')
     if not event_id or not isinstance(account_id, str) or not account_id:
         raise HTTPException(status_code=400, detail='The EmailEngine event ID and account are required.')
+
+    log_mail('mail.delivery', failed=event_type != EmailEngineWebhookEvents.SENT,
+             provider='email_engine', provider_event=event_type, event_id=event_id)
 
     if event_type in (EmailEngineWebhookEvents.SENT, EmailEngineWebhookEvents.FAILED):
         await finalize_objective_email(

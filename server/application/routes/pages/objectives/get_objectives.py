@@ -24,7 +24,7 @@ from server.models.relational.users.user import Users
 from server.models.relational.delegations.objectives import Objective, ObjectiveState
 from sqlalchemy import select, asc, desc
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Annotated
+from typing import Annotated, Literal
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -37,6 +37,7 @@ async def get_objectives(user:Annotated[Users, Depends(authenticate_user_session
                          session_db:Annotated[AsyncSession, Depends(get_relational_database)],
                          precursor:Annotated[str | None, Query()]=None,
                          cursor:Annotated[str | None, Query()]=None,
+                         status:Literal['active', 'completed', 'all']='active',
                          limit:Annotated[int, Query(ge=1)]=4):
     if precursor and cursor:
         raise HTTPException(status_code=400, detail='Provide either precursor or cursor, not both.')
@@ -68,13 +69,18 @@ async def get_objectives(user:Annotated[Users, Depends(authenticate_user_session
         ))
         completed_objectives = completed_objectives_query.scalars().all()
 
-        #getting the page of active objectives in the requested direction
+        #getting the selected objective page in the requested direction
+        list_query = active_query
+        if status != 'active':
+            list_query = select(Objective).where(Objective.user_id == user.id)
+            if status == 'completed':
+                list_query = list_query.where(Objective.status == ObjectiveState.COMPLETED.value)
         if precursor:
-            page_query = active_query.where(Objective.assigned_at > page_date).order_by(asc(Objective.assigned_at))
+            page_query = list_query.where(Objective.assigned_at > page_date).order_by(asc(Objective.assigned_at))
         elif cursor:
-            page_query = active_query.where(Objective.assigned_at < page_date).order_by(desc(Objective.assigned_at))
+            page_query = list_query.where(Objective.assigned_at < page_date).order_by(desc(Objective.assigned_at))
         else:
-            page_query = active_query.order_by(desc(Objective.assigned_at))
+            page_query = list_query.order_by(desc(Objective.assigned_at))
 
         current_objectives_query = await session_db.execute(page_query.limit(limit))
         current_objectives = current_objectives_query.scalars().all()
@@ -90,7 +96,9 @@ async def get_objectives(user:Annotated[Users, Depends(authenticate_user_session
                 objective=objective.objective,
                 created_at=format_page_date(objective.assigned_at),
                 current_progress=latest_progress.progress if latest_progress else None,
-                last_progress_time=format_page_date(latest_progress.created_at) if latest_progress else ''
+                last_progress_time=format_page_date(latest_progress.created_at) if latest_progress else '',
+                status=getattr(objective, 'status', ObjectiveState.ACTIVE.value),
+                contact=getattr(objective, 'contact_user', None)
             ))
     except Exception as error:
         raise HTTPException(status_code=500, detail='Unable to load your objectives right now.') from error
@@ -178,7 +186,8 @@ async def get_specific_objective(objective_id:str,
             ConversationProgress.conversation_thread_id == conversation_thread.id
         ).sort('created_at').to_list()
         progress = [
-            ObjectiveProgress(name=update.name, progress=update.progress)
+            ObjectiveProgress(name=update.name, progress=update.progress,
+                              created_at=format_page_date(update.created_at) if getattr(update, 'created_at', None) else None)
             for update in progress_documents
         ]
 
@@ -188,7 +197,11 @@ async def get_specific_objective(objective_id:str,
             instructions=objective.instructions,
             communication_channel=communication_channel,
             conversation_channel=conversation_channel,
-            progress=progress
+            progress=progress,
+            status=getattr(objective, 'status', ObjectiveState.ACTIVE.value),
+            assigned_at=format_page_date(objective.assigned_at) if getattr(objective, 'assigned_at', None) else None,
+            required_confirmations=getattr(objective, 'confirmations_lst', None) or [],
+            conversation_thread_id=conversation_thread.id
         )
     except HTTPException:
         raise

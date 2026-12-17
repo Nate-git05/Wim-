@@ -32,7 +32,7 @@ from server.application.schemas.pages.home.enums import (
     InboxMessageState
 )
 from server.application.services.webhooks.email_engine_utils import email_cache_key
-from server.application.agent.tools.definitions.email.intervene_user import intervention_cache_key
+from server.application.agent.tools.definitions.email.intervene_user import intervention_cache_key, is_agentmail_intervention
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, desc
 from typing import Annotated
@@ -74,14 +74,14 @@ async def get_home_page(user:Annotated[Users, Depends(authenticate_user_session)
         #getting the current active jobs 
         current_tickets_query = await session_db.execute(select(Ticket).where(and_(
             Ticket.user_id == user.id, 
-            Ticket.status == TicketState.COMPLETED.value
+            Ticket.status == TicketState.ACTIVE.value
         )))
         current_tickets = current_tickets_query.scalars().all()
 
         #getting the current objectives 
         current_objectives_query = await session_db.execute(select(Objective).where(and_(
             Objective.user_id == user.id,
-            Objective.status == ObjectiveState.COMPLETED.value
+            Objective.status == ObjectiveState.ACTIVE.value
         )))
         current_objectives = current_objectives_query.scalars().all()
 
@@ -101,7 +101,7 @@ async def get_home_page(user:Annotated[Users, Depends(authenticate_user_session)
             if not isinstance(item_loaded, dict):
                 raise ValueError('The cached intervention must be a JSON object.')
 
-            if item_loaded.get('type') == 'completion':
+            if item_loaded.get('type') == 'completion' or is_agentmail_intervention(item_loaded):
                 continue #iteration continues -> if not question
             else:
                 intervenes_lst.append(item_loaded)
@@ -150,7 +150,7 @@ async def get_home_page(user:Annotated[Users, Depends(authenticate_user_session)
 
     #returns pydantic model -> HomePageInfo
     return HomePageInfo(
-        current_date=datetime.now(timezone.utc),
+        current_date=datetime.now(timezone.utc).isoformat(),
         user_first_name=user.first_name, 
         agent_mail_id=agent_address.agent_inbox_id, 
         agent_mail_state='Active' if agent_address.address_state == AddressState.ACTIVE.value else 'Deactivated',

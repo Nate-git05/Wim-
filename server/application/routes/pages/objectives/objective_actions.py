@@ -5,6 +5,7 @@ from server.application.agent.reasoning_agent import AgentMessage, MessageType, 
 from server.application.routes.pages.objectives.get_objectives import objective_page_router
 from server.application.schemas.pages.objectives.models import CreateObjectiveRequest, ObjectiveActionResponse
 from server.application.services.auths.utils import authenticate_user_session
+from server.application.services.calendar.google_calendar import calendar_tool_arguments
 from server.application.services.pages.utils import update_objective_state
 from server.dependency.dependencies import get_cache_db, get_relational_database, retrieve_reasoning_agent
 from server.models.relational.agent.agent_address import AddressState, AgentAddress
@@ -71,6 +72,7 @@ async def create_objective(objective_request:CreateObjectiveRequest,
             raise HTTPException(status_code=409, detail='The sending address needs a responding policy.')
 
         address_id = agent_address.id if agent_address else user_connected_email.id
+        scheduling_tools = await calendar_tool_arguments(session_db, user.id) if agent_address else {}
         policy_instructions = responding_policy.instructions
         payload = {
             'id':str(uuid4()),
@@ -111,7 +113,8 @@ async def create_objective(objective_request:CreateObjectiveRequest,
         await reasoning_agent.run_agent(
             delegation=objective_payload['instructions'],
             agent_message=agent_message,
-            objective_payload_key=payload_key
+            objective_payload_key=payload_key,
+            **({'tool_arguments':scheduling_tools} if scheduling_tools else {})
         )
     except Exception:
         return f'Objective {payload["id"]} was staged, but the Reasoning Agent did not finish.'

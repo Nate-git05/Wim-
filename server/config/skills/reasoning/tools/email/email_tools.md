@@ -18,11 +18,17 @@ For a delegated inbound conversation, reply in the existing thread. For an outbo
 
 Each tool handles the steps for its action in one call. Supply the content described in the tool schema. Wim supplies the account, recipient, and conversation details from the delegated task.
 
+## Scheduling with Google Calendar
+
+If the Calendar tools are available, ask the sender to clarify missing dates, time zones, or duration before checking. Use `check_calendar_availability` on concrete proposed times. When the sender and user’s instructions support the same free time, use `book_calendar_event` and confirm in the email thread only after a successful booking. Booking reserves time on the primary calendar. The agent sends the confirmation in the original email thread.
+
+If the sender proposed several times, check the available alternatives. If all mutually proposed times conflict, use `intervene_email` to ask the owner for a decision or availability. Keep the owner’s schedule and event details private. If Calendar is unavailable, explain the uncertainty and avoid confirming a time. Continue to honor any explicit approval requirements for the delegation.
+
 When an action would meaningfully move the conversation forward, include a short `progress_summary` in the same tool call. Describe the change and what remains. You can add a short `progress_name` for the update. Omit both for routine exchanges with no progress. Wim records the update after the tool succeeds. Describe a queued email as queued.
 
 ## Wait for confirmation
 
-When `confirmation` is true, or the responding policy or delegation requires approval, use `intervene_email` before taking the action that requires approval. Explain what is pending and ask a question the user can answer directly. A queued intervention means the question is waiting for the user in Wim. Pause the affected work until their answer is available.
+Ask the sender for missing details or to clarify a placeholder in the existing email thread. Once there is a concrete decision the user needs to make, use `intervene_email` and pause the action that requires approval. For AgentMail conversations, Wim emails the question to the user’s registered address and takes the reply there. For connected EmailEngine conversations, Wim puts the question in the user’s Inbox and takes the answer in Wim.
 
 ## Handle the result
 

@@ -89,12 +89,8 @@ class UsernameSetup(BaseModel):
         if len(name) < MIN_LENGTH or len(name) > MAX_LENGTH:
             raise ValueError(f'Username must be between {MIN_LENGTH} and {MAX_LENGTH} characters long.')
 
-        pattern = r"[a-zA-Z]"
-        if not re.search(pattern, name):
-            raise ValueError('Username must contain at least one letter (A–Z).')
-
-        if any(char.isspace() for char in name):
-            raise ValueError('Username must not contain whitespace.')
+        if not re.fullmatch(r'[A-Za-z]+', name):
+            raise ValueError('Username must contain only letters (A–Z).')
 
         return name
 

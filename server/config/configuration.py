@@ -14,7 +14,10 @@ try:
         raise ValueError('WIM_ENV must be dev or prod.')
     YAML_FILE = pathlib.Path('yaml_files') / f'{environment}.yaml'
     PARENT_PATH = pathlib.Path(__file__).resolve().parent
-    YAML_FILE_PATH = PARENT_PATH / YAML_FILE #path for the yaml file 
+    YAML_FILE_PATH = PARENT_PATH / YAML_FILE #path for the yaml file
+    local_dev_config = YAML_FILE_PATH.with_name('dev.local.yaml')
+    if environment == 'dev' and local_dev_config.is_file():
+        YAML_FILE_PATH = local_dev_config
 except TypeError as error:
     raise error 
 
@@ -133,7 +136,7 @@ if not MONGO_DB_URI:
 
 """Configuring the server\'s API"""
 #AgentMail API
-AGENT_MAIL_API_KEY = file_content.get('agent_mail_api_key')
+AGENT_MAIL_API_KEY = os.environ.get('WIM_AGENT_MAIL_API_KEY') or file_content.get('agent_mail_api_key')
 AGENT_MAIL_ACCESS_TOKEN = file_content.get('agent_mail_access_token')
 AGENT_MAIL_RECEIVED_WEBHOOK_SECRET = os.environ.get('WIM_AGENT_MAIL_RECEIVED_WEBHOOK_SECRET') or AGENT_MAIL_ACCESS_TOKEN
 AGENT_MAIL_EVENTS_WEBHOOK_SECRET = os.environ.get('WIM_AGENT_MAIL_EVENTS_WEBHOOK_SECRET') or AGENT_MAIL_ACCESS_TOKEN

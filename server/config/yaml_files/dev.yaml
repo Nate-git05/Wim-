@@ -6,12 +6,11 @@ email_engine_private_key: ${WIM_EMAIL_ENGINE_PRIVATE_KEY}
 default_domain: ${WIM_DEFAULT_DOMAIN}
 
 postgres_uri: ${WIM_POSTGRES_URI}
-redis_host: localhost
-redis_port: 6379
+redis_host: ${WIM_REDIS_HOST}
+redis_port: ${WIM_REDIS_PORT}
 neo4j_uri: ${WIM_NEO4J_URI}
-max_pool_size: 10
-mongodb_uri: mongodb://localhost/wim
-mongo_port: 27017
+max_pool_size: ${WIM_MAX_POOL_SIZE}
+mongodb_uri: ${WIM_MONGODB_URI}
 
 agent_mail_api_key: ${WIM_AGENT_MAIL_API_KEY}
 agent_mail_access_token: ${WIM_AGENT_MAIL_ACCESS_TOKEN}

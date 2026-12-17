@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Sign in · Wim</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap">
+  <link rel="stylesheet" href="./auth.css">
+  <script type="module" src="./auth.js"></script>
+</head>
+<body>
+  <main class="page">
+    <header id="brand"></header>
+    <section id="screen" aria-labelledby="title"></section>
+    <footer id="footer"></footer>
+  </main>
+
+  <template id="login">
+    <h1 id="title">Welcome back.</h1>
+    <p class="intro">Sign in to manage your communication, connections and delegated responsibilities.</p>
+    <form>
+      <label>Username<input name="username" autocomplete="username" placeholder="Enter your username" required></label>
+      <label>Email address<input name="email" type="email" autocomplete="email" placeholder="Enter your email" required></label>
+      <p class="feedback" role="alert"></p>
+      <button class="primary">Send verification code <span aria-hidden="true">→</span></button>
+    </form>
+    <p class="alternate">Don't have an account? <a href="#signup">Create an account</a></p>
+  </template>
+
+  <template id="signup">
+    <h1 id="title">Create your account.</h1>
+    <p class="intro">Enter your name and email address to get started with Wim.</p>
+    <form>
+      <label>First name<input name="first_name" autocomplete="given-name" maxlength="50" required></label>
+      <label>Last name<input name="last_name" autocomplete="family-name" maxlength="50" required></label>
+      <label>Email address<input name="email" type="email" autocomplete="email" required></label>
+      <p class="feedback" role="alert"></p>
+      <button class="primary">Send verification code <span aria-hidden="true">→</span></button>
+    </form>
+    <p class="alternate">Already have an account? <a href="#login">Sign in</a></p>
+  </template>
+
+  <template id="verify">
+    <div class="symbol" aria-hidden="true">✉</div>
+    <h1 id="title">Verify your email.</h1>
+    <p class="intro">We've sent a six-digit verification code to your email address.</p>
+    <p class="address" id="verification-email"></p>
+    <form>
+      <label>Verification code
+        <span class="digits" aria-hidden="true"><span>–</span><span>–</span><span>–</span><span>–</span><span>–</span><span>–</span></span>
+        <input name="user_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Enter six-digit code" required>
+      </label>
+      <p class="feedback" role="alert"></p>
+      <button class="primary" disabled>Verify email <span aria-hidden="true">→</span></button>
+    </form>
+    <p class="alternate">Didn't receive a code? <button type="button" class="link" id="resend">Resend code</button></p>
+    <p class="alternate compact"><a id="change-email" href="#login">Change email address</a></p>
+  </template>
+
+  <template id="identity">
+    <p class="step">Step 3 of 4 · Your identity</p>
+    <div class="symbol" aria-hidden="true">@</div>
+    <h1 id="title">Make it yours.</h1>
+    <p class="intro">Choose a username to establish your identity within the Wim network.</p>
+    <form>
+      <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="10" pattern="[A-Za-z]+" placeholder="yourusername" aria-describedby="username-help" required></label>
+      <p class="hint" id="username-help">Use 3–10 letters (A–Z).</p>
+      <div class="card">
+        <p class="step">Your profile preview</p>
+        <div class="profile"><div class="avatar" id="initials"></div><div><strong id="display-name"></strong><p id="username-preview">@yourusername</p></div></div>
+        <p class="hint note">Your username identifies you on Wim as your communication network grows.</p>
+      </div>
+      <p class="feedback" role="alert"></p>
+      <button class="primary" disabled>Continue <span aria-hidden="true">→</span></button>
+    </form>
+  </template>
+
+  <template id="policies">
+    <div class="steps" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <p class="step">Step 4 of 4 · Your representative</p>
+    <div class="symbol" aria-hidden="true">✓</div>
+    <h1 id="title">Represent me, my way.</h1>
+    <p class="intro">Define how your representative should communicate, what deserves its attention, and when it should involve you.</p>
+    <div class="card agent"><p class="step">✉ &nbsp; Your agent address</p><strong id="agent-address">Loading…</strong><p>These policies apply to your dedicated agent inbox.</p></div>
+    <form>
+      <div class="preference">
+        <div class="preference-title"><span aria-hidden="true">⌄</span><div><h2>Accepting policy</h2><p>What should your agent pay attention to?</p></div></div>
+        <label>Describe what Wim should accept, prioritize, or ignore.<textarea name="accepting_prompt" rows="5" placeholder="Prioritize direct requests and messages with a deadline. Ignore newsletters and promotions." required></textarea></label>
+        <button type="button" class="link example" data-example="accepting_prompt">✧ &nbsp; Use example preferences</button>
+      </div>
+      <div class="preference">
+        <div class="preference-title"><span aria-hidden="true">☏</span><div><h2>Responding policy</h2><p>How should your agent represent you?</p></div></div>
+        <label>Describe your communication style and when Wim should ask for confirmation.<textarea name="responding_prompt" rows="5" placeholder="Be friendly, concise, and professional. Ask me before making commitments." required></textarea></label>
+        <button type="button" class="link example" data-example="responding_prompt">✧ &nbsp; Use example preferences</button>
+      </div>
+      <p class="feedback" role="alert"></p>
+      <button class="primary" disabled>Save policies <span aria-hidden="true">→</span></button>
+    </form>
+  </template>
+
+</body>
+</html>
